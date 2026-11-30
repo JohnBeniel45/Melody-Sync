@@ -1,13 +1,11 @@
 package com.smamove.melodysync
 
 import android.util.Log
-import io.ktor.client.request.*
-import io.ktor.client.statement.*
-import io.ktor.http.*
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.SetOptions
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 
-@Serializable
 data class CloudUserProfile(
     val email: String = "",
     val display_name: String = "",
@@ -15,55 +13,45 @@ data class CloudUserProfile(
     val last_streak_date: String? = null
 )
 
-@Serializable
-data class UserProfilePayload(
-    val email: String,
-    val display_name: String,
-    val streak_count: Int? = null,
-    val last_streak_date: String? = null
-)
-
-@Serializable
-data class UserProfileRow(
-    val email: String = "",
-    val display_name: String = "",
-    val streak_count: Int? = null,
-    val last_streak_date: String? = null
-)
-
 object ProfileRepository {
-    private val jsonParser = Json { ignoreUnknownKeys = true }
+
+    private val firestore: FirebaseFirestore by lazy { FirebaseFirestore.getInstance() }
+
+    private fun docIdForEmail(email: String): String {
+        return email.trim().lowercase().replace("/", "_")
+    }
+
+    private fun profileDoc(email: String) =
+        firestore.collection("user_profiles").document(docIdForEmail(email))
 
     suspend fun fetchProfile(email: String): CloudUserProfile? {
         val normalizedEmail = email.trim().lowercase()
         if (normalizedEmail.isBlank()) return null
 
-        return try {
-            val encodedEmail = normalizedEmail.encodeURLParameter()
-            val response = SupabaseClient.httpClient.get(
-                "${SupabaseClient.SUPABASE_URL}/rest/v1/user_profiles?select=email,display_name,streak_count,last_streak_date&email=eq.$encodedEmail"
-            ) {
-                header("apikey", SupabaseClient.PUBLISHABLE_KEY)
-                header("Authorization", "Bearer ${SupabaseClient.PUBLISHABLE_KEY}")
-            }
-            val body = response.bodyAsText()
-            Log.d("SupabaseProfile", "Fetch Profile ($normalizedEmail) Status: ${response.status}, Body: $body")
-            if (response.status.isSuccess()) {
-                val rows = jsonParser.decodeFromString<List<UserProfileRow>>(body)
-                rows.firstOrNull()?.let { row ->
-                    CloudUserProfile(
-                        email = row.email.ifBlank { normalizedEmail },
-                        display_name = row.display_name,
-                        streak_count = (row.streak_count ?: 1).coerceAtLeast(1),
-                        last_streak_date = row.last_streak_date
-                    )
+        return suspendCancellableCoroutine { continuation ->
+            profileDoc(normalizedEmail).get()
+                .addOnSuccessListener { snapshot ->
+                    if (!continuation.isActive) return@addOnSuccessListener
+                    if (snapshot != null && snapshot.exists()) {
+                        val streak = (snapshot.getLong("streak_count")?.toInt() ?: 1).coerceAtLeast(1)
+                        val profile = CloudUserProfile(
+                            email = snapshot.getString("email")?.ifBlank { normalizedEmail } ?: normalizedEmail,
+                            display_name = snapshot.getString("display_name") ?: "",
+                            streak_count = streak,
+                            last_streak_date = snapshot.getString("last_streak_date")
+                        )
+                        Log.d("FirebaseProfile", "Fetch Profile ($normalizedEmail) Success: $profile")
+                        continuation.resume(profile)
+                    } else {
+                        Log.d("FirebaseProfile", "Fetch Profile ($normalizedEmail): Not found")
+                        continuation.resume(null)
+                    }
                 }
-            } else {
-                null
-            }
-        } catch (e: Exception) {
-            Log.e("SupabaseProfile", "Fetch Profile Error: ${e.message}", e)
-            null
+                .addOnFailureListener { e ->
+                    if (!continuation.isActive) return@addOnFailureListener
+                    Log.e("FirebaseProfile", "Fetch Profile Error: ${e.message}", e)
+                    continuation.resume(null)
+                }
         }
     }
 
@@ -76,29 +64,23 @@ object ProfileRepository {
         val trimmedName = displayName.trim()
         if (normalizedEmail.isBlank() || trimmedName.isBlank()) return false
 
-        return try {
-            val existing = fetchProfile(normalizedEmail)
-            val payload = UserProfilePayload(
-                email = normalizedEmail,
-                display_name = trimmedName,
-                streak_count = existing?.streak_count ?: 1,
-                last_streak_date = existing?.last_streak_date
-            )
-            val response = SupabaseClient.httpClient.post(
-                "${SupabaseClient.SUPABASE_URL}/rest/v1/user_profiles?on_conflict=email"
-            ) {
-                header("apikey", SupabaseClient.PUBLISHABLE_KEY)
-                header("Authorization", "Bearer ${SupabaseClient.PUBLISHABLE_KEY}")
-                header("Prefer", "resolution=merge-duplicates,return=representation")
-                contentType(ContentType.Application.Json)
-                setBody(payload)
-            }
-            val body = response.bodyAsText()
-            Log.d("SupabaseProfile", "Save Name ($normalizedEmail) Status: ${response.status}, Body: $body")
-            response.status.isSuccess()
-        } catch (e: Exception) {
-            Log.e("SupabaseProfile", "Save Name Error: ${e.message}", e)
-            false
+        val data = mapOf(
+            "email" to normalizedEmail,
+            "display_name" to trimmedName
+        )
+
+        return suspendCancellableCoroutine { continuation ->
+            profileDoc(normalizedEmail).set(data, SetOptions.merge())
+                .addOnSuccessListener {
+                    if (!continuation.isActive) return@addOnSuccessListener
+                    Log.d("FirebaseProfile", "Save Name ($normalizedEmail) Success")
+                    continuation.resume(true)
+                }
+                .addOnFailureListener { e ->
+                    if (!continuation.isActive) return@addOnFailureListener
+                    Log.e("FirebaseProfile", "Save Name Error: ${e.message}", e)
+                    continuation.resume(false)
+                }
         }
     }
 
@@ -111,32 +93,29 @@ object ProfileRepository {
         val normalizedEmail = email.trim().lowercase()
         if (normalizedEmail.isBlank()) return false
 
-        return try {
-            val existing = fetchProfile(normalizedEmail)
-            val effectiveName = existing?.display_name?.takeIf { it.isNotBlank() }
-                ?: fallbackDisplayName.trim().ifBlank { "Musician" }
+        val existing = fetchProfile(normalizedEmail)
+        val effectiveName = existing?.display_name?.takeIf { it.isNotBlank() }
+            ?: fallbackDisplayName.trim().ifBlank { "Musician" }
 
-            val payload = UserProfilePayload(
-                email = normalizedEmail,
-                display_name = effectiveName,
-                streak_count = streakCount.coerceAtLeast(1),
-                last_streak_date = lastStreakDate
-            )
-            val response = SupabaseClient.httpClient.post(
-                "${SupabaseClient.SUPABASE_URL}/rest/v1/user_profiles?on_conflict=email"
-            ) {
-                header("apikey", SupabaseClient.PUBLISHABLE_KEY)
-                header("Authorization", "Bearer ${SupabaseClient.PUBLISHABLE_KEY}")
-                header("Prefer", "resolution=merge-duplicates,return=representation")
-                contentType(ContentType.Application.Json)
-                setBody(payload)
-            }
-            val body = response.bodyAsText()
-            Log.d("SupabaseProfile", "Save Streak ($normalizedEmail) Status: ${response.status}, Body: $body")
-            response.status.isSuccess()
-        } catch (e: Exception) {
-            Log.e("SupabaseProfile", "Save Streak Error: ${e.message}", e)
-            false
+        val data = mapOf(
+            "email" to normalizedEmail,
+            "display_name" to effectiveName,
+            "streak_count" to streakCount.coerceAtLeast(1),
+            "last_streak_date" to lastStreakDate
+        )
+
+        return suspendCancellableCoroutine { continuation ->
+            profileDoc(normalizedEmail).set(data, SetOptions.merge())
+                .addOnSuccessListener {
+                    if (!continuation.isActive) return@addOnSuccessListener
+                    Log.d("FirebaseProfile", "Save Streak ($normalizedEmail) Success")
+                    continuation.resume(true)
+                }
+                .addOnFailureListener { e ->
+                    if (!continuation.isActive) return@addOnFailureListener
+                    Log.e("FirebaseProfile", "Save Streak Error: ${e.message}", e)
+                    continuation.resume(false)
+                }
         }
     }
 }

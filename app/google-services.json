@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "593495520397",
+    "project_id": "melodysync-d20aa",
+    "storage_bucket": "melodysync-d20aa.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:593495520397:android:d6db4b38bc180d3d431ec4",
+        "android_client_info": {
+          "package_name": "com.smamove.melodysync"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDxgYVDQ5SH78dTXm5ZEas_KOVNFyUeiNU"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
