@@ -1,0 +1,11 @@
+# Project exclude paths
+/app/build/
+*.task
+
+*.task
+
+*.hprof
+*.task
+*.apk
+/build/
+/app/build/
