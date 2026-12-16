@@ -1,0 +1,28 @@
+{
+  "validProgressions": [
+    {
+      "title": "Campfire Pop Classic",
+      "chords": "G - D - Em - C",
+      "expectedKey": "G Major",
+      "bpm": 96
+    },
+    {
+      "title": "Neo-Soul Jazz Turnaround",
+      "chords": "Am7 - D9 - Gmaj7 - Cmaj7",
+      "expectedKey": "G Major",
+      "bpm": 88
+    },
+    {
+      "title": "Minor Ballad Loop",
+      "chords": "Am - F - C - G",
+      "expectedKey": "A Minor",
+      "bpm": 76
+    }
+  ],
+  "invalidInputs": {
+    "bpms": ["0", "39", "241", "120.5", "abc", ""],
+    "keys": ["H Major", "C|||Major", ""],
+    "chords": ["C - Z99 - G", "   "],
+    "titles": ["A", "Campfire|||Title", "!!!"]
+  }
+}

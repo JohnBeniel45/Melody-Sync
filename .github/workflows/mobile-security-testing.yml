@@ -1,0 +1,51 @@
+name: Mobile Security Testing
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+    inputs:
+      run_mobsf_prep:
+        description: "Prepare MobSF static scan config artifact"
+        required: false
+        default: "true"
+
+jobs:
+  mobile-security-checks:
+    name: Static Security & Hygiene Scan
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run Mobile Static Security Checks
+        run: node testing/security/run-mobile-security-checks.mjs
+
+      - name: Upload Security Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mobile-security-report
+          path: |
+            testing/reports/mobile-security-report.json
+            testing/security/mobsf-config.json
+          if-no-files-found: warn
+
+      - name: Write Workflow Summary
+        if: always()
+        run: |
+          {
+            echo "### MelodySync Mobile Security Summary"
+            echo "- Checked \`.gitignore\` exclusions (\`local.properties\`, \`google-services.json\`, \`build/\`, keystores)"
+            echo "- Checked \`AndroidManifest.xml\` permissions and exported components"
+            echo "- Scanned Kotlin sources in \`app/src/main/java\` for hardcoded secrets"
+            echo "- Verified pinned dependency versions in \`app/build.gradle.kts\`"
+          } >> "$GITHUB_STEP_SUMMARY"

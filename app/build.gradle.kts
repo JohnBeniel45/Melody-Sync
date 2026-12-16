@@ -45,6 +45,12 @@ android {
     }
 
     assetPacks += listOf(":tuna_ai_gemma3")
+
+    sourceSets {
+        getByName("test") {
+            java.srcDir("../testing/mobile")
+        }
+    }
 }
 
 kotlin {
@@ -83,6 +89,9 @@ dependencies {
 
     // Kotlinx Serialization
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")
+
+    // Unit Testing (strictly isolated in ../testing/mobile)
+    testImplementation("junit:junit:4.13.2")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")

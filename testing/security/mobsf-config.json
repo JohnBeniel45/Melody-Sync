@@ -1,0 +1,22 @@
+{
+  "project": "MelodySync-Android",
+  "scan_type": "static_apk_analysis",
+  "target_apk_glob": "app/build/outputs/apk/debug/app-debug.apk",
+  "checks": {
+    "manifest_analysis": true,
+    "certificate_analysis": true,
+    "binary_analysis": false,
+    "hardcoded_secrets": true,
+    "firebase_database_exposure": true,
+    "network_security_config": true
+  },
+  "severity_thresholds": {
+    "fail_on_high": true,
+    "warn_on_medium": true
+  },
+  "excluded_paths": [
+    "app/google-services.json",
+    "local.properties",
+    "tuna_ai_gemma3"
+  ]
+}
