@@ -1,28 +1,24 @@
 package com.smamove.melodysync
 
 import android.Manifest
-import android.annotation.SuppressLint
-import android.content.Context
 import android.content.pm.PackageManager
-import android.media.AudioFormat
-import android.media.AudioRecord
-import android.media.MediaRecorder
-import android.os.Build
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -37,15 +33,21 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Sensors
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -55,725 +57,463 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.util.Locale
 import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.cos
-import kotlin.math.log2
 import kotlin.math.pow
-import kotlin.math.roundToInt
 import kotlin.math.sin
-import kotlin.math.sqrt
-import kotlin.time.Duration.Companion.milliseconds
 
-data class GuitarStandardString(
-    val stringNumber: Int,
-    val note: String,
-    val octave: Int,
-    val targetFrequency: Float
-) {
-    val displayName: String get() = "$note$octave"
-}
+private enum class TuningZone { IDLE, FLAT, IN_TUNE, SHARP }
 
-val standardGuitarStrings = listOf(
-    GuitarStandardString(6, "E", 2, 82.41f),
-    GuitarStandardString(5, "A", 2, 110.00f),
-    GuitarStandardString(4, "D", 3, 146.83f),
-    GuitarStandardString(3, "G", 3, 196.00f),
-    GuitarStandardString(2, "B", 3, 246.94f),
-    GuitarStandardString(1, "E", 4, 329.63f)
-)
-
-private enum class TuningZone {
-    IN_TUNE,
-    SLIGHTLY_FLAT,
-    VERY_FLAT,
-    SLIGHTLY_SHARP,
-    VERY_SHARP
-}
-
-fun playGuitarStringTone(frequencyHz: Float) {
-    playSteelAcousticString(frequencyHz, durationSeconds = 1.65)
-}
-
-class AudioPitchDetector {
-    private val sampleRate = 44100
-    private val channelConfig = AudioFormat.CHANNEL_IN_MONO
-    private val audioFormat = AudioFormat.ENCODING_PCM_16BIT
-    private val minBuf = AudioRecord.getMinBufferSize(sampleRate, channelConfig, audioFormat)
-    private val bufferSize = (if (minBuf > 0) minBuf * 2 else 16384).coerceAtLeast(16384)
-
-    @Volatile
-    private var audioRecord: AudioRecord? = null
-
-    @SuppressLint("MissingPermission")
-    suspend fun startListening(onPitchDetected: (frequency: Float) -> Unit) {
-        stopListening()
-        withContext(Dispatchers.IO) {
-            try {
-                val recorder = AudioRecord(
-                    MediaRecorder.AudioSource.MIC,
-                    sampleRate,
-                    channelConfig,
-                    audioFormat,
-                    bufferSize
-                )
-                if (recorder.state != AudioRecord.STATE_INITIALIZED) {
-                    recorder.release()
-                    return@withContext
-                }
-                audioRecord = recorder
-                val audioBuffer = ShortArray(bufferSize)
-                recorder.startRecording()
-
-                while (isActive && recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
-                    val readCount = recorder.read(audioBuffer, 0, bufferSize)
-                    if (readCount > 0) {
-                        val frequency = calculateDominantPitch(audioBuffer, readCount)
-                        if (frequency in 65f..950f) {
-                            withContext(Dispatchers.Main) {
-                                onPitchDetected(frequency)
-                            }
-                        }
-                    }
-                }
-            } catch (_: Exception) {
-            } finally {
-                stopListening()
-            }
-        }
-    }
-
-    fun stopListening() {
-        try {
-            val current = audioRecord
-            audioRecord = null
-            if (current != null) {
-                if (current.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
-                    current.stop()
-                }
-                current.release()
-            }
-        } catch (_: Exception) {}
-    }
-
-    private fun calculateDominantPitch(buffer: ShortArray, size: Int): Float {
-        var sumSquares = 0.0
-        for (i in 0 until size) {
-            val s = buffer[i].toDouble()
-            sumSquares += s * s
-        }
-        val rms = sqrt(sumSquares / size)
-        if (rms < 280.0) return 0f
-
-        val minLag = (sampleRate / 950.0).toInt().coerceAtLeast(1)
-        val maxLag = (sampleRate / 65.0).toInt().coerceAtMost((size / 2) - 2)
-        if (maxLag <= minLag + 1) return 0f
-
-        val clarityTable = DoubleArray(maxLag + 2)
-        var bestLag = -1
-        var bestClarity = -1.0
-
-        for (lag in minLag..maxLag) {
-            var crossProduct = 0.0
-            var energyA = 0.0
-            var energyB = 0.0
-            val limit = size - lag
-
-            for (i in 0 until limit) {
-                val a = buffer[i].toDouble()
-                val b = buffer[i + lag].toDouble()
-                crossProduct += a * b
-                energyA += a * a
-                energyB += b * b
-            }
-
-            val denom = sqrt(energyA * energyB)
-            val clarity = if (denom > 1e-6) crossProduct / denom else -1.0
-            clarityTable[lag] = clarity
-            if (clarity > bestClarity) {
-                bestClarity = clarity
-                bestLag = lag
-            }
-        }
-
-        if (bestLag <= 0 || bestClarity < 0.68) return 0f
-
-        var refinedLag = bestLag.toDouble()
-        if (bestLag in (minLag + 1) until maxLag) {
-            val left = clarityTable[bestLag - 1]
-            val center = clarityTable[bestLag]
-            val right = clarityTable[bestLag + 1]
-            val denom = 2.0 * (left - 2.0 * center + right)
-            if (abs(denom) > 1e-9) {
-                val delta = ((left - right) / denom).coerceIn(-0.5, 0.5)
-                refinedLag += delta
-            }
-        }
-
-        return (sampleRate.toDouble() / refinedLag).toFloat()
-    }
-}
+private val CALIBRATION_HZ = listOf(432, 436, 440, 442, 444)
 
 @Composable
-fun TunerScreen() {
+fun TunerScreen(
+    referencePitchHz: Float = 440f,
+    skillLevel: SkillLevel = SkillLevel.BEGINNER,
+    onReferencePitchChange: (Float) -> Unit = {}
+) {
+    val colors = LocalMelodySyncColors.current
     val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    val textMeasurer = rememberTextMeasurer()
 
-    val isDarkTheme = MaterialTheme.colorScheme.background.red +
-            MaterialTheme.colorScheme.background.green +
-            MaterialTheme.colorScheme.background.blue < 1.2f
+    var selectedPreset by remember { mutableStateOf(TUNING_PRESET_LIST[0]) }
+    var autoDetect by remember { mutableStateOf(true) }
+    var preciseMode by remember { mutableStateOf(true) }
+    var selectedStringIdx by remember { mutableIntStateOf(0) }
+    var isListening by remember { mutableStateOf(false) }
+    var hasSignal by remember { mutableStateOf(false) }
+    var micError by remember { mutableStateOf<String?>(null) }
 
-    val canvasBg = if (isDarkTheme) StudioPalette.DarkCanvas else StudioPalette.LightCanvas
-    val elevatedSurface = if (isDarkTheme) StudioPalette.DarkSurfaceElevated else StudioPalette.LightSurfaceElevated
-    val primaryText = if (isDarkTheme) StudioPalette.DarkTextPrimary else StudioPalette.LightTextPrimary
-    val secondaryText = if (isDarkTheme) StudioPalette.DarkTextSecondary else StudioPalette.LightTextSecondary
-    val mutedText = if (isDarkTheme) StudioPalette.DarkTextMuted else Color(0xFF71717A)
-    val ctaBg = if (isDarkTheme) StudioPalette.DarkCtaBg else StudioPalette.LightCtaBg
-    val ctaText = if (isDarkTheme) StudioPalette.DarkCtaText else StudioPalette.LightCtaText
-    val accentAmber = if (isDarkTheme) StudioPalette.AccentAmber else Color(0xFFD97706)
-    val accentLive = if (isDarkTheme) StudioPalette.AccentLiveGreen else Color(0xFF16A34A)
-    val accentError = if (isDarkTheme) StudioPalette.AccentError else Color(0xFFDC2626)
-    val spotlightTop = if (isDarkTheme) Color(0xFF291D0A).copy(alpha = 0.45f) else Color(0xFFFFF4D6).copy(alpha = 0.65f)
+    var centsOffset by remember { mutableFloatStateOf(0f) }
+    var detectedHz by remember { mutableFloatStateOf(82.41f) }
+    var targetHz by remember { mutableFloatStateOf(82.41f) }
+    var displayNote by remember { mutableStateOf("E") }
+    var displayOctave by remember { mutableIntStateOf(2) }
+    var tuningZone by remember { mutableStateOf(TuningZone.IDLE) }
 
-    val vibrator = remember {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val vibratorManager = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
-            vibratorManager?.defaultVibrator
-        } else {
-            @Suppress("DEPRECATION")
-            context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+    val detector = remember { YinPitchDetector() }
+
+    LaunchedEffect(referencePitchHz, autoDetect, selectedStringIdx, selectedPreset, preciseMode) {
+        detector.referencePitchHz = referencePitchHz
+        detector.autoDetect = autoDetect
+        detector.selectedStringIndex = selectedStringIdx
+        detector.tuningStrings = selectedPreset.strings
+        detector.preciseMode = preciseMode
+        if (!hasSignal) {
+            val s = selectedPreset.strings[selectedStringIdx.coerceIn(0, 5)]
+            displayNote = s.note
+            displayOctave = s.octave
+            targetHz = scaleFrequencyForA4(s.targetFrequency, referencePitchHz)
+            detectedHz = targetHz
         }
     }
 
-    var hasMicPermission by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.RECORD_AUDIO
-            ) == PackageManager.PERMISSION_GRANTED
+    fun startMic() {
+        micError = null
+        isListening = true
+        detector.start(
+            onReading = { reading ->
+                hasSignal = reading.hasSignal
+                centsOffset = reading.centsDeviation
+                targetHz = reading.targetFrequencyHz
+                detectedHz = if (reading.hasSignal) reading.smoothedFrequencyHz else reading.targetFrequencyHz
+                if (reading.hasSignal) {
+                    selectedStringIdx = reading.targetStringIndex
+                    displayNote = reading.targetString.note
+                    displayOctave = reading.targetString.octave
+                    val nextZone = when {
+                        reading.isInTune -> TuningZone.IN_TUNE
+                        reading.centsDeviation < 0f -> TuningZone.FLAT
+                        else -> TuningZone.SHARP
+                    }
+                    if (nextZone == TuningZone.IN_TUNE && tuningZone != TuningZone.IN_TUNE) {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    }
+                    tuningZone = nextZone
+                } else {
+                    tuningZone = TuningZone.IDLE
+                }
+            },
+            onError = { err ->
+                micError = err
+                isListening = false
+            }
         )
     }
-
-    var selectedStringIndex by remember { mutableIntStateOf(0) }
-    var isAutoDetectMode by remember { mutableStateOf(false) }
-    var isListening by remember { mutableStateOf(false) }
-    var centsDeviation by remember { mutableFloatStateOf(0f) }
-    var detectedFrequency by remember { mutableFloatStateOf(standardGuitarStrings[0].targetFrequency) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
-    ) { isGranted ->
-        hasMicPermission = isGranted
-        if (isGranted) {
-            isListening = true
-            TunaBuddyController.react(
-                TunaMood.EXCITED,
-                "Mic active! Hum, speak, or pluck a string and watch me track."
-            )
-        } else {
-            TunaBuddyController.react(
-                TunaMood.CHILL,
-                "No mic? Tap a string to hear its pitch or drag the slider!"
-            )
-        }
+    ) { granted ->
+        if (granted) startMic() else micError = "Microphone permission is required for live pitch detection."
     }
 
-    val activeString = standardGuitarStrings[selectedStringIndex]
-    val pitchDetector = remember { AudioPitchDetector() }
+    fun toggleMic() {
+        if (isListening) {
+            detector.stop()
+            isListening = false
+            hasSignal = false
+            tuningZone = TuningZone.IDLE
+            centsOffset = 0f
+        } else {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+            if (granted) startMic() else permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
 
     DisposableEffect(Unit) {
-        onDispose {
-            pitchDetector.stopListening()
-        }
+        onDispose { detector.stop() }
     }
 
-    LaunchedEffect(hasMicPermission, isListening) {
-        if (hasMicPermission && isListening) {
-            pitchDetector.startListening { rawFreq ->
-                if (rawFreq > 0f) {
-                    detectedFrequency = detectedFrequency * 0.68f + rawFreq * 0.32f
-
-                    if (isAutoDetectMode) {
-                        var closestIndex = 0
-                        var minDiff = Float.MAX_VALUE
-                        standardGuitarStrings.forEachIndexed { idx, str ->
-                            val diff = abs(str.targetFrequency - detectedFrequency)
-                            if (diff < minDiff) {
-                                minDiff = diff
-                                closestIndex = idx
-                            }
-                        }
-                        if (minDiff < 45f) {
-                            selectedStringIndex = closestIndex
-                        }
-                    }
-
-                    val target = standardGuitarStrings[selectedStringIndex].targetFrequency
-                    val rawCents = (1200.0 * log2((detectedFrequency / target).toDouble())).toFloat()
-                    val clampedCents = rawCents.coerceIn(-50f, 50f)
-                    centsDeviation = centsDeviation * 0.65f + clampedCents * 0.35f
-                }
-            }
-        } else {
-            pitchDetector.stopListening()
-        }
-    }
-
-    fun pluckStringSimulation(targetCents: Float = 0f) {
-        TunaBuddyController.react(
-            TunaMood.FOCUSED,
-            "Playing ${activeString.displayName} (#${activeString.stringNumber})..."
+    val needleCents = remember { Animatable(0f) }
+    LaunchedEffect(centsOffset) {
+        needleCents.animateTo(
+            targetValue = centsOffset.coerceIn(-50f, 50f),
+            animationSpec = MotionSprings.tunerNeedle
         )
-        coroutineScope.launch {
-            val initialDeviation = if (targetCents == 0f) (-24..24).random().toFloat() else targetCents
-            centsDeviation = initialDeviation
-            val steps = 8
-            repeat(steps) {
-                delay(110.milliseconds)
-                centsDeviation += (0f - centsDeviation) * 0.35f
-                val freqRatio = 2.0.pow(centsDeviation / 1200.0)
-                detectedFrequency = (activeString.targetFrequency * freqRatio).toFloat()
-            }
-            centsDeviation = 0f
-            detectedFrequency = activeString.targetFrequency
-            TunaBuddyController.react(
-                TunaMood.EXCITED,
-                "${activeString.displayName} is locked right on target!"
-            )
-        }
     }
 
-    LaunchedEffect(selectedStringIndex) {
-        val currentStr = standardGuitarStrings[selectedStringIndex]
-        if (!isListening) {
-            detectedFrequency = currentStr.targetFrequency
-            centsDeviation = 0f
-        }
-    }
-
-    val isInTune = abs(centsDeviation) <= 3f
-    val isFlat = centsDeviation < -3f
-
-    val tuningZone = when {
-        abs(centsDeviation) <= 3f -> TuningZone.IN_TUNE
-        centsDeviation < -15f -> TuningZone.VERY_FLAT
-        centsDeviation < -3f -> TuningZone.SLIGHTLY_FLAT
-        centsDeviation > 15f -> TuningZone.VERY_SHARP
-        else -> TuningZone.SLIGHTLY_SHARP
-    }
-
-    var hasVibratedForCurrentTune by remember { mutableStateOf(false) }
-
-    LaunchedEffect(tuningZone, activeString.displayName) {
-        val roundedCents = centsDeviation.roundToInt()
-        when (tuningZone) {
-            TuningZone.IN_TUNE -> {
-                TunaBuddyController.react(
-                    TunaMood.EXCITED,
-                    "${activeString.displayName} is IN TUNE! Sounds crisp"
-                )
-                if (!hasVibratedForCurrentTune) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        vibrator?.vibrate(VibrationEffect.createOneShot(75, VibrationEffect.DEFAULT_AMPLITUDE))
-                    } else {
-                        @Suppress("DEPRECATION")
-                        vibrator?.vibrate(75)
-                    }
-                    hasVibratedForCurrentTune = true
-                }
-            }
-            TuningZone.SLIGHTLY_FLAT -> {
-                hasVibratedForCurrentTune = false
-                TunaBuddyController.react(
-                    TunaMood.FOCUSED,
-                    "Slightly flat ($roundedCents c) — tune ${activeString.displayName} slightly up"
-                )
-            }
-            TuningZone.VERY_FLAT -> {
-                hasVibratedForCurrentTune = false
-                TunaBuddyController.react(
-                    TunaMood.FOCUSED,
-                    "Too flat ($roundedCents c) — tighten ${activeString.displayName} up"
-                )
-            }
-            TuningZone.SLIGHTLY_SHARP -> {
-                hasVibratedForCurrentTune = false
-                TunaBuddyController.react(
-                    TunaMood.FOCUSED,
-                    "Slightly sharp (+$roundedCents c) — tune ${activeString.displayName} slightly down"
-                )
-            }
-            TuningZone.VERY_SHARP -> {
-                hasVibratedForCurrentTune = false
-                TunaBuddyController.react(
-                    TunaMood.FOCUSED,
-                    "Too sharp (+$roundedCents c) — loosen ${activeString.displayName} down"
-                )
-            }
-        }
-    }
-
-    val statusColor by animateColorAsState(
-        targetValue = when {
-            isInTune -> accentLive
-            centsDeviation < -15f || centsDeviation > 15f -> accentError
-            else -> accentAmber
+    val zoneColor by animateColorAsState(
+        targetValue = when (tuningZone) {
+            TuningZone.IN_TUNE -> colors.emerald
+            TuningZone.SHARP -> colors.terracotta
+            TuningZone.FLAT -> colors.amber
+            TuningZone.IDLE -> colors.amber
         },
-        animationSpec = tween(durationMillis = 180),
-        label = "statusColor"
+        animationSpec = tween(220),
+        label = "tuner_zone_color"
     )
 
-    val animatedNeedleCents by animateFloatAsState(
-        targetValue = centsDeviation.coerceIn(-50f, 50f),
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 240f),
-        label = "needleCents"
+    val infinitePulse = rememberInfiniteTransition(label = "tuner_lock_pulse")
+    val lockPulse by infinitePulse.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1100), RepeatMode.Reverse),
+        label = "lock_pulse"
     )
 
-    val scrollState = rememberScrollState()
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(canvasBg)
-    ) {
-        Canvas(modifier = Modifier.fillMaxWidth().height(300.dp)) {
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(spotlightTop, Color.Transparent),
-                    center = Offset(size.width * 0.5f, size.height * 0.08f),
-                    radius = size.width * 0.85f
-                ),
-                radius = size.width * 0.85f,
-                center = Offset(size.width * 0.5f, size.height * 0.08f)
-            )
-        }
-
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(scrollState)
-                .padding(horizontal = 18.dp, vertical = 16.dp)
-                .padding(bottom = 96.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+    @Composable
+    fun DialPanel(modifier: Modifier = Modifier) {
+        LiquidGlassCard(
+            modifier = modifier,
+            cornerRadius = 28.dp,
+            elevated = true,
+            contentPadding = 18.dp
         ) {
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column {
-                    Text(
-                        text = "Guitar Tuner",
-                        fontSize = 26.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.5).sp,
-                        color = primaryText
-                    )
-                    Text(
-                        text = "Standard 440 Hz • Pitch Needle Precision",
-                        fontSize = 12.5.sp,
-                        color = secondaryText
-                    )
-                }
-
-                Surface(
-                    modifier = Modifier.studioBouncyClick(pressedScale = 0.90f) {
-                        if (!hasMicPermission) {
-                            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                        } else {
-                            val nextListening = !isListening
-                            isListening = nextListening
-                            if (!nextListening) {
-                                detectedFrequency = activeString.targetFrequency
-                                centsDeviation = 0f
-                            }
-                            TunaBuddyController.react(
-                                TunaMood.CHILL,
-                                if (nextListening) "Mic back on—listening for your string!" else "Mic paused. Tap any string to hear its tone!"
-                            )
-                        }
-                    },
-                    shape = CircleShape,
-                    color = if (isListening) accentAmber.copy(alpha = 0.16f) else elevatedSurface,
-                    border = BorderStroke(
-                        1.dp,
-                        if (isListening) accentAmber.copy(alpha = 0.55f) else Color.White.copy(alpha = if (isDarkTheme) 0.10f else 0.0f)
-                    )
+                // 1. Top row: Status Pill on left, A4 = 440 Hz Pill on right
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
-                        modifier = Modifier.size(44.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = if (isListening) Icons.Default.Mic else Icons.Default.MicOff,
-                            contentDescription = "Microphone Status",
-                            tint = if (isListening) accentAmber else secondaryText,
-                            modifier = Modifier.size(20.dp)
-                        )
+                    val statusText = when {
+                        tuningZone == TuningZone.IN_TUNE -> "PERFECT PITCH • IN TUNE"
+                        tuningZone == TuningZone.FLAT -> "TUNE UP • FLAT"
+                        tuningZone == TuningZone.SHARP -> "TUNE DOWN • SHARP"
+                        isListening -> "LISTENING • PLUCK STRING"
+                        else -> "READY • STUDIO STANDBY"
                     }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // Mode Switcher Pills
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(elevatedSurface)
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                listOf("Auto String Detect" to true, "Manual Lock" to false).forEach { (label, autoMode) ->
-                    val selected = isAutoDetectMode == autoMode
-                    val pillBg by animateColorAsState(
-                        targetValue = if (selected) ctaBg else Color.Transparent,
-                        animationSpec = tween(200),
-                        label = "tunerModeBg"
-                    )
-                    val pillText by animateColorAsState(
-                        targetValue = if (selected) ctaText else secondaryText,
-                        animationSpec = tween(200),
-                        label = "tunerModeText"
-                    )
-
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .studioBouncyClick(pressedScale = 0.95f) {
-                                isAutoDetectMode = autoMode
-                                TunaBuddyController.react(
-                                    TunaMood.FOCUSED,
-                                    if (autoMode) "Auto String Detect enabled—I'll follow whichever string you hit!"
-                                    else "Manual Lock active—focusing strictly on ${activeString.displayName}!"
-                                )
-                            }
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(pillBg)
-                            .padding(vertical = 10.dp),
-                        contentAlignment = Alignment.Center
+                    LiquidGlassPill(
+                        selected = tuningZone == TuningZone.IN_TUNE,
+                        activeColor = colors.emerald.copy(alpha = 0.16f)
                     ) {
-                        Text(
-                            text = label,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = pillText
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // Main Pitch Gauge Card
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .studioCardSurface(isDark = isDarkTheme, cornerRadius = 26.dp)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(statusColor.copy(alpha = 0.14f))
-                            .border(1.dp, statusColor.copy(alpha = 0.45f), CircleShape)
-                            .padding(horizontal = 14.dp, vertical = 6.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (isInTune) {
-                                Icon(
-                                    imageVector = Icons.Default.CheckCircle,
-                                    contentDescription = null,
-                                    tint = statusColor,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                            }
-                            Text(
-                                text = when {
-                                    isInTune -> "PERFECT PITCH • IN TUNE"
-                                    isFlat -> "TOO FLAT • TUNE UP"
-                                    else -> "TOO SHARP • TUNE DOWN"
-                                },
-                                color = statusColor,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 11.5.sp,
-                                letterSpacing = 0.9.sp
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    Row(
-                        verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Text(
-                            text = activeString.note,
-                            fontSize = 72.sp,
-                            fontWeight = FontWeight.Black,
-                            color = primaryText
-                        )
-                        Text(
-                            text = activeString.octave.toString(),
-                            fontSize = 30.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = accentAmber,
-                            modifier = Modifier.padding(bottom = 12.dp, start = 4.dp)
-                        )
-                    }
-
-                    Text(
-                        text = String.format(Locale.getDefault(), "%+.1f cents", centsDeviation),
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = statusColor
-                    )
-
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    Text(
-                        text = String.format(
-                            Locale.getDefault(),
-                            "Target: %.2f Hz  |  Detected: %.2f Hz",
-                            activeString.targetFrequency,
-                            detectedFrequency
-                        ),
-                        fontSize = 12.sp,
-                        color = secondaryText
-                    )
-
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    GuitarTunaPitchGaugeCanvas(
-                        cents = animatedNeedleCents,
-                        needleColor = statusColor,
-                        isDarkTheme = isDarkTheme,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(180.dp)
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            Text(
-                text = "6 Standard Guitar Strings",
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = primaryText,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                standardGuitarStrings.forEachIndexed { index, stringItem ->
-                    val isSelected = selectedStringIndex == index
-                    val stringGaugePx = ((6 - index) * 1.15f + 1.8f).dp
-
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 3.dp)
-                    ) {
-                        Surface(
-                            modifier = Modifier
-                                .size(50.dp)
-                                .studioBouncyClick(pressedScale = 0.88f) {
-                                    selectedStringIndex = index
-                                    playGuitarStringTone(stringItem.targetFrequency)
-                                    pluckStringSimulation()
-                                },
-                            shape = CircleShape,
-                            color = if (isSelected) ctaBg else elevatedSurface,
-                            border = BorderStroke(
-                                width = if (isSelected) 1.5.dp else 1.dp,
-                                color = if (isSelected) accentAmber else Color.White.copy(alpha = if (isDarkTheme) 0.10f else 0.0f)
-                            )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text(
-                                        text = stringItem.displayName,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 14.5.sp,
-                                        color = if (isSelected) ctaText else primaryText
-                                    )
-                                    Text(
-                                        text = "#${stringItem.stringNumber}",
-                                        fontSize = 10.sp,
-                                        color = if (isSelected) accentAmber else mutedText
-                                    )
-                                }
-                            }
+                            Icon(
+                                imageVector = if (tuningZone == TuningZone.IN_TUNE) Icons.Default.CheckCircle else Icons.Default.Sensors,
+                                contentDescription = null,
+                                tint = if (tuningZone == TuningZone.IN_TUNE) colors.emerald else colors.textSecondary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = statusText,
+                                fontFamily = PlusJakartaFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.sp,
+                                letterSpacing = 0.5.sp,
+                                color = if (tuningZone == TuningZone.IN_TUNE) colors.emerald else colors.textSecondary
+                            )
                         }
+                    }
 
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        Box(
-                            modifier = Modifier
-                                .width(stringGaugePx)
-                                .height(30.dp)
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(
-                                    if (isSelected) accentAmber
-                                    else mutedText.copy(alpha = 0.35f)
-                                )
+                    LiquidGlassPill {
+                        Text(
+                            text = "A4 = ${referencePitchHz.toInt()} Hz",
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 11.sp,
+                            color = colors.textSecondary,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                         )
                     }
                 }
-            }
 
-            Spacer(modifier = Modifier.height(20.dp))
+                // 2. Large Centered Note E2 (64.sp ExtraBold with bold amber subscript 2)
+                Row(
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier.padding(top = 4.dp)
+                ) {
+                    Text(
+                        text = displayNote,
+                        fontFamily = PlusJakartaFontFamily,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 64.sp,
+                        lineHeight = 64.sp,
+                        color = if (tuningZone == TuningZone.IN_TUNE) colors.emerald else colors.textPrimary
+                    )
+                    Text(
+                        text = "$displayOctave",
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 28.sp,
+                        color = colors.amber,
+                        modifier = Modifier.padding(bottom = 9.dp, start = 2.dp)
+                    )
+                }
 
-            // Pitch Simulation & Calibration Card
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .studioCardSurface(isDark = isDarkTheme, cornerRadius = 20.dp)
-            ) {
+                // 3. +0.0 cents (16.sp) + Target: 82.41 Hz • Detected: 82.41 Hz (13.sp)
+                val sign = if (centsOffset >= 0f) "+" else ""
+                Text(
+                    text = if (hasSignal) "$sign${"%.1f".format(centsOffset)} cents" else "+0.0 cents",
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 16.sp,
+                    color = if (tuningZone == TuningZone.IN_TUNE) colors.emerald else colors.textSecondary
+                )
+                Text(
+                    text = "Target: ${"%.2f".format(targetHz)} Hz • Detected: ${"%.2f".format(detectedHz)} Hz",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                    color = colors.textMuted
+                )
+
+                // 4. Semicircular Gauge Dial (-50, -25, 0c, +25, +50)
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(180.dp)
+                        .padding(top = 4.dp)
+                ) {
+                    val cx = size.width / 2f
+                    val cy = size.height - 20f
+                    val radius = (minOf(size.width * 0.36f, size.height - 46f)).coerceAtLeast(92f)
+                    val maxSweep = 60f
+                    fun centsToAngleRad(c: Float): Double {
+                        val deg = (c.coerceIn(-50f, 50f) / 50f) * maxSweep
+                        return (-90.0 + deg) * PI / 180.0
+                    }
+
+                    // Outer Track Arc (10.dp studio arc)
+                    val trackWidthPx = 10.dp.toPx()
+                    drawArc(
+                        color = if (colors.isDark) Color.White.copy(alpha = 0.14f) else Color(0xFF0F172A).copy(alpha = 0.12f),
+                        startAngle = -150f,
+                        sweepAngle = 120f,
+                        useCenter = false,
+                        topLeft = Offset(cx - radius, cy - radius),
+                        size = Size(radius * 2f, radius * 2f),
+                        style = Stroke(width = trackWidthPx, cap = StrokeCap.Round)
+                    )
+
+                    // Inner Concentric Specular Guide Ring
+                    val innerR = radius - 34f
+                    drawArc(
+                        color = if (colors.isDark) Color.White.copy(alpha = 0.08f) else Color(0xFF0F172A).copy(alpha = 0.07f),
+                        startAngle = -150f,
+                        sweepAngle = 120f,
+                        useCenter = false,
+                        topLeft = Offset(cx - innerR, cy - innerR),
+                        size = Size(innerR * 2f, innerR * 2f),
+                        style = Stroke(width = 1.5.dp.toPx())
+                    )
+
+                    // Emerald In-Tune Sweet-Spot Sector
+                    val tolCents = if (preciseMode) 2f else if (skillLevel == SkillLevel.BEGINNER) 5f else 3f
+                    val tolHalfDeg = ((tolCents + 1.5f) / 50f) * maxSweep
+                    drawArc(
+                        color = colors.emerald.copy(alpha = if (tuningZone == TuningZone.IN_TUNE) 0.95f else 0.50f),
+                        startAngle = -90f - tolHalfDeg,
+                        sweepAngle = tolHalfDeg * 2f,
+                        useCenter = false,
+                        topLeft = Offset(cx - radius, cy - radius),
+                        size = Size(radius * 2f, radius * 2f),
+                        style = Stroke(width = trackWidthPx, cap = StrokeCap.Round)
+                    )
+
+                    // Ticks + Numeric Labels (-50, -25, 0c, +25, +50)
+                    for (c in -50..50 step 5) {
+                        val rad = centsToAngleRad(c.toFloat())
+                        val cosA = cos(rad).toFloat()
+                        val sinA = sin(rad).toFloat()
+                        if (c == 0) {
+                            val dx = cx + cosA * radius
+                            val dy = cy + sinA * radius
+                            val diamond = Path().apply {
+                                moveTo(dx, dy - 10f)
+                                lineTo(dx + 7f, dy)
+                                lineTo(dx, dy + 10f)
+                                lineTo(dx - 7f, dy)
+                                close()
+                            }
+                            drawPath(diamond, color = colors.emerald)
+                            val zeroLbl = textMeasurer.measure(
+                                text = "0c",
+                                style = TextStyle(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp,
+                                    color = colors.emerald
+                                )
+                            )
+                            drawText(
+                                zeroLbl,
+                                topLeft = Offset(
+                                    cx + cosA * (radius + 24f) - zeroLbl.size.width / 2f,
+                                    cy + sinA * (radius + 24f) - zeroLbl.size.height / 2f
+                                )
+                            )
+                        } else {
+                            val isMajor = c == -50 || c == -25 || c == 25 || c == 50
+                            val rIn = radius - (if (isMajor) 12f else 7f)
+                            val rOut = radius + (if (isMajor) 8f else 3f)
+                            drawLine(
+                                color = if (isMajor) colors.textSecondary else colors.textMuted.copy(alpha = 0.35f),
+                                start = Offset(cx + cosA * rIn, cy + sinA * rIn),
+                                end = Offset(cx + cosA * rOut, cy + sinA * rOut),
+                                strokeWidth = if (isMajor) 2.8f else 1.5f,
+                                cap = StrokeCap.Round
+                            )
+                            if (isMajor) {
+                                val lblText = if (c > 0) "+$c" else "$c"
+                                val meas = textMeasurer.measure(
+                                    text = lblText,
+                                    style = TextStyle(
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 10.sp,
+                                        color = colors.textMuted
+                                    )
+                                )
+                                drawText(
+                                    meas,
+                                    topLeft = Offset(
+                                        cx + cosA * (radius + 24f) - meas.size.width / 2f,
+                                        cy + sinA * (radius + 24f) - meas.size.height / 2f
+                                    )
+                                )
+                            }
+                        }
+                    }
+
+                    // Harmonic Lock Pulse Halo around Pivot
+                    if (tuningZone == TuningZone.IN_TUNE) {
+                        drawCircle(
+                            color = colors.emerald.copy(alpha = 0.42f - lockPulse * 0.28f),
+                            radius = 22f + lockPulse * 16f,
+                            center = Offset(cx, cy),
+                            style = Stroke(width = 3f)
+                        )
+                    }
+
+                    // Thick Tapered Triangular Needle (12.dp base -> 2.5.dp tip)
+                    val nRad = centsToAngleRad(needleCents.value)
+                    val nCos = cos(nRad).toFloat()
+                    val nSin = sin(nRad).toFloat()
+                    val perpX = -nSin
+                    val perpY = nCos
+                    val tipDist = radius - 4.dp.toPx()
+                    val tipX = cx + nCos * tipDist
+                    val tipY = cy + nSin * tipDist
+                    val baseHalf = 6.dp.toPx()
+                    val tipHalf = 1.25.dp.toPx()
+                    val needlePath = Path().apply {
+                        moveTo(cx + perpX * baseHalf, cy + perpY * baseHalf)
+                        lineTo(tipX + perpX * tipHalf, tipY + perpY * tipHalf)
+                        lineTo(tipX - perpX * tipHalf, tipY - perpY * tipHalf)
+                        lineTo(cx - perpX * baseHalf, cy - perpY * baseHalf)
+                        close()
+                    }
+                    drawPath(needlePath, color = zoneColor)
+
+                    // Circular Pivot Hub with Crisp Core
+                    val hubRadius = 11.dp.toPx()
+                    val innerCoreRadius = 5.5.dp.toPx()
+                    drawCircle(
+                        color = zoneColor,
+                        radius = hubRadius,
+                        center = Offset(cx, cy)
+                    )
+                    drawCircle(
+                        color = if (colors.isDark) Color(0xFF18181C) else Color.White,
+                        radius = innerCoreRadius,
+                        center = Offset(cx, cy)
+                    )
+                    drawCircle(
+                        color = zoneColor,
+                        radius = 2.5.dp.toPx(),
+                        center = Offset(cx, cy)
+                    )
+                }
+
+                // 5. Bottom Caption (Skill-aware Lock Window Hint)
+                val lockWindowCents = if (preciseMode) 2 else if (skillLevel == SkillLevel.BEGINNER) 5 else 3
+                val lockWindowLabel = when {
+                    preciseMode -> "Studio Precision"
+                    skillLevel == SkillLevel.BEGINNER -> "Beginner Easy Lock"
+                    else -> "Standard"
+                }
+                Text(
+                    text = "Lock Window: ±${lockWindowCents}¢ • $lockWindowLabel",
+                    fontFamily = PlusJakartaFontFamily,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 11.sp,
+                    color = colors.textMuted,
+                    modifier = Modifier.clickable { preciseMode = !preciseMode }
+                )
+
+                // 6. Needle Test Sweep Slider + Center (0¢)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp)
+                        .padding(top = 6.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(colors.innerWell)
+                        .border(1.dp, colors.borderHairline, RoundedCornerShape(16.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -781,194 +521,441 @@ fun TunerScreen() {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Pitch Simulation & Calibration",
-                            fontSize = 14.5.sp,
+                            text = "Needle Test Sweep",
+                            fontFamily = PlusJakartaFontFamily,
                             fontWeight = FontWeight.SemiBold,
-                            color = primaryText
+                            fontSize = 11.sp,
+                            color = colors.textSecondary
                         )
-
-                        Surface(
-                            modifier = Modifier.studioBouncyClick(pressedScale = 0.88f) {
-                                playGuitarStringTone(activeString.targetFrequency)
-                                pluckStringSimulation()
-                            },
-                            shape = CircleShape,
-                            color = elevatedSurface
+                        LiquidGlassPill(
+                            onClick = {
+                                hasSignal = false
+                                centsOffset = 0f
+                                detectedHz = targetHz
+                            }
                         ) {
-                            Box(
-                                modifier = Modifier.size(34.dp),
-                                contentAlignment = Alignment.Center
+                            Text(
+                                text = "Center (0¢)",
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.sp,
+                                color = colors.amber,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    Slider(
+                        value = centsOffset.coerceIn(-50f, 50f),
+                        onValueChange = { c ->
+                            hasSignal = true
+                            centsOffset = c
+                            detectedHz = targetHz * 2.0.pow(c / 1200.0).toFloat()
+                        },
+                        valueRange = -50f..50f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = colors.amber,
+                            activeTrackColor = colors.amber,
+                            inactiveTrackColor = colors.borderHairline
+                        ),
+                        modifier = Modifier.height(28.dp)
+                    )
+                }
+
+                if (micError != null) {
+                    Text(
+                        text = micError!!,
+                        fontFamily = PlusJakartaFontFamily,
+                        fontSize = 12.sp,
+                        color = colors.terracotta
+                    )
+                }
+            }
+        }
+    }
+
+    @Composable
+    fun ControlsPanel(modifier: Modifier = Modifier) {
+        Column(
+            modifier = modifier,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Tuning Presets
+            LiquidGlassCard(cornerRadius = 24.dp, contentPadding = 16.dp) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "TUNING PRESETS",
+                        fontFamily = PlusJakartaFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        letterSpacing = 1.sp,
+                        color = colors.textMuted
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        TUNING_PRESET_LIST.forEach { preset ->
+                            val active = preset.id == selectedPreset.id
+                            LiquidGlassPill(
+                                selected = active,
+                                activeColor = colors.amber,
+                                onClick = { selectedPreset = preset }
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.Refresh,
-                                    contentDescription = "Simulate Pluck",
-                                    tint = accentAmber,
-                                    modifier = Modifier.size(18.dp)
+                                Text(
+                                    text = preset.shortLabel,
+                                    fontFamily = PlusJakartaFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    color = if (active) Color(0xFF09090B) else colors.textPrimary,
+                                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp)
                                 )
                             }
                         }
                     }
+                }
+            }
 
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    Text(
-                        text = "Drag slider to test needle response or tap Pluck to simulate vibration decay.",
-                        fontSize = 12.sp,
-                        color = secondaryText
-                    )
-
-                    Slider(
-                        value = centsDeviation,
-                        onValueChange = {
-                            centsDeviation = it
-                            val freqRatio = 2.0.pow(it / 1200.0)
-                            detectedFrequency = (activeString.targetFrequency * freqRatio).toFloat()
-                        },
-                        valueRange = -50f..50f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = statusColor,
-                            activeTrackColor = statusColor,
-                            inactiveTrackColor = mutedText.copy(alpha = 0.25f)
-                        )
-                    )
-
+            // 3x2 Interactive Reference Pegs (Tap to Pluck) + Guitar Voice Selector
+            LiquidGlassCard(cornerRadius = 24.dp, contentPadding = 16.dp) {
+                var pegVoiceOpen by remember { mutableStateOf(false) }
+                val activeVoice = GuitarVoiceState.selectedVoice
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("-50c (Flat)", fontSize = 11.sp, color = accentError)
-                        Text("0c (Perfect)", fontSize = 11.sp, color = accentLive, fontWeight = FontWeight.Bold)
-                        Text("+50c (Sharp)", fontSize = 11.sp, color = accentError)
+                        Text(
+                            text = "STRING REFERENCE PEGS",
+                            fontFamily = PlusJakartaFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            letterSpacing = 1.1.sp,
+                            color = colors.textMuted
+                        )
+                        Box {
+                            LiquidGlassPill(onClick = { pegVoiceOpen = true }) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.MusicNote,
+                                        contentDescription = null,
+                                        tint = colors.amber,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = activeVoice.shortLabel,
+                                        fontFamily = PlusJakartaFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 10.5.sp,
+                                        color = colors.textPrimary
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Default.KeyboardArrowDown,
+                                        contentDescription = null,
+                                        tint = colors.textMuted,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                }
+                            }
+                            DropdownMenu(
+                                expanded = pegVoiceOpen,
+                                onDismissRequest = { pegVoiceOpen = false },
+                                modifier = Modifier.background(if (colors.isDark) Color(0xFF18181C) else Color.White)
+                            ) {
+                                GuitarVoice.entries.forEach { voice ->
+                                    val selected = voice == activeVoice
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = voice.label,
+                                                fontFamily = PlusJakartaFontFamily,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                                fontSize = 13.sp,
+                                                color = if (selected) colors.amber else colors.textPrimary
+                                            )
+                                        },
+                                        trailingIcon = if (selected) {
+                                            {
+                                                Icon(
+                                                    imageVector = Icons.Default.Check,
+                                                    contentDescription = null,
+                                                    tint = colors.amber,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        } else null,
+                                        onClick = {
+                                            GuitarVoiceState.selectedVoice = voice
+                                            pegVoiceOpen = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    val rows = selectedPreset.strings.chunked(2)
+                    rows.forEachIndexed { rIdx, rowStrings ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            rowStrings.forEachIndexed { cIdx, str ->
+                                val idx = rIdx * 2 + cIdx
+                                val active = selectedStringIdx == idx
+                                val scaledHz = scaleFrequencyForA4(str.targetFrequency, referencePitchHz)
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(if (active) colors.amberSoft else colors.innerWell)
+                                        .border(
+                                            1.25.dp,
+                                            if (active) colors.amber.copy(alpha = 0.65f) else colors.borderHairline,
+                                            RoundedCornerShape(16.dp)
+                                        )
+                                        .pressScale(haptic = true) {
+                                            selectedStringIdx = idx
+                                            autoDetect = false
+                                            displayNote = str.note
+                                            displayOctave = str.octave
+                                            targetHz = scaledHz
+                                            detectedHz = scaledHz
+                                            AcousticGuitarSynth.playString(scaledHz, durationSec = 1.75f, gain = 0.64f)
+                                        }
+                                        .padding(vertical = 10.dp, horizontal = 12.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column {
+                                            Text(
+                                                text = "Str ${str.stringNumber}",
+                                                fontFamily = PlusJakartaFontFamily,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 10.sp,
+                                                color = colors.textMuted
+                                            )
+                                            Text(
+                                                text = str.displayName,
+                                                fontFamily = PlusJakartaFontFamily,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                fontSize = 16.sp,
+                                                color = colors.textPrimary
+                                            )
+                                        }
+                                        Column(horizontalAlignment = Alignment.End) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                                                contentDescription = null,
+                                                tint = if (active) colors.amber else colors.textMuted,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = "${"%.1f".format(scaledHz)}",
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 10.sp,
+                                                color = colors.textMuted
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 432-444 Hz Calibration Pills
+            LiquidGlassCard(cornerRadius = 24.dp, contentPadding = 16.dp) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "A4 CONCERT PITCH",
+                        fontFamily = PlusJakartaFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        letterSpacing = 0.8.sp,
+                        color = colors.textMuted
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        CALIBRATION_HZ.forEach { hz ->
+                            val active = referencePitchHz.toInt() == hz
+                            LiquidGlassPill(
+                                selected = active,
+                                activeColor = colors.amber,
+                                onClick = { onReferencePitchChange(hz.toFloat()) },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "$hz",
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp,
+                                        color = if (active) Color(0xFF09090B) else colors.textPrimary
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Studio Precision Lock (±2¢)",
+                            fontFamily = PlusJakartaFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp,
+                            color = colors.textPrimary
+                        )
+                        Switch(
+                            checked = preciseMode,
+                            onCheckedChange = { preciseMode = it },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = colors.emerald,
+                                uncheckedThumbColor = colors.textMuted,
+                                uncheckedTrackColor = colors.innerWell
+                            )
+                        )
                     }
                 }
             }
         }
     }
-}
 
-@Composable
-fun GuitarTunaPitchGaugeCanvas(
-    cents: Float,
-    needleColor: Color,
-    isDarkTheme: Boolean = true,
-    modifier: Modifier = Modifier
-) {
-    val arcTrackColor = if (isDarkTheme) Color(0xFF27272A) else Color(0xFFE4E4E7)
-    val majorTickColor = if (isDarkTheme) Color(0xFFA1A1AA) else Color(0xFF52525B)
-    val minorTickColor = if (isDarkTheme) Color(0xFF52525B) else Color(0xFFA1A1AA)
-    val pivotOuterColor = if (isDarkTheme) Color(0xFF18181B) else Color(0xFFF4F4F5)
-    val sweetSpotColor = if (isDarkTheme) StudioPalette.AccentLiveGreen else Color(0xFF16A34A)
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isWide = maxWidth >= 720.dp
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Bold Page Header Block + Control Toolbar
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column {
+                    Text(
+                        text = "Guitar Tuner",
+                        fontFamily = PlusJakartaFontFamily,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 28.sp,
+                        color = colors.textPrimary
+                    )
+                    Text(
+                        text = "${selectedPreset.shortLabel} • A4 = ${referencePitchHz.toInt()} Hz",
+                        fontFamily = PlusJakartaFontFamily,
+                        fontSize = 13.sp,
+                        color = colors.textMuted
+                    )
+                }
 
-    Canvas(modifier = modifier) {
-        val width = size.width
-        val height = size.height
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // Auto Detect / Manual Lock Pill Switcher
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(colors.innerWell)
+                            .border(1.dp, colors.borderHairline, RoundedCornerShape(999.dp))
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        LiquidGlassPill(
+                            selected = autoDetect,
+                            activeColor = colors.amber,
+                            onClick = { autoDetect = true }
+                        ) {
+                            Text(
+                                text = "Auto Detect",
+                                fontFamily = PlusJakartaFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                color = if (autoDetect) Color(0xFF09090B) else colors.textSecondary,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                        LiquidGlassPill(
+                            selected = !autoDetect,
+                            activeColor = colors.amber,
+                            onClick = { autoDetect = false }
+                        ) {
+                            Text(
+                                text = "Manual Lock",
+                                fontFamily = PlusJakartaFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                color = if (!autoDetect) Color(0xFF09090B) else colors.textSecondary,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
 
-        val pivotX = width / 2f
-        val pivotY = height * 0.95f
-        val radius = height * 0.75f
-
-        drawArc(
-            color = arcTrackColor,
-            startAngle = 225f,
-            sweepAngle = 90f,
-            useCenter = false,
-            topLeft = Offset(pivotX - radius, pivotY - radius),
-            size = Size(radius * 2, radius * 2),
-            style = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round)
-        )
-
-        val sweetSpotSweep = (3f / 50f) * 45f * 2f
-        drawArc(
-            color = sweetSpotColor,
-            startAngle = 270f - (sweetSpotSweep / 2f),
-            sweepAngle = sweetSpotSweep,
-            useCenter = false,
-            topLeft = Offset(pivotX - radius, pivotY - radius),
-            size = Size(radius * 2, radius * 2),
-            style = Stroke(width = 9.dp.toPx(), cap = StrokeCap.Round)
-        )
-
-        for (centVal in -50..50 step 5) {
-            val fraction = centVal / 50f
-            val angleDeg = 270.0 + (fraction * 45.0)
-            val angleRad = angleDeg * (PI / 180.0)
-
-            val isMajor = centVal % 10 == 0
-            val isZero = centVal == 0
-
-            val tickLength = when {
-                isZero -> 22.dp.toPx()
-                isMajor -> 14.dp.toPx()
-                else -> 8.dp.toPx()
+                    // Sleek Dark Charcoal [Start Mic] Pill
+                    LiquidGlassPill(
+                        selected = true,
+                        activeColor = if (isListening) colors.terracotta else colors.ctaBg,
+                        onClick = { toggleMic() }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isListening) Icons.Default.MicOff else Icons.Default.Mic,
+                                contentDescription = null,
+                                tint = if (isListening) Color.White else colors.ctaText,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = if (isListening) "Stop Mic" else "Start Mic",
+                                fontFamily = PlusJakartaFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = if (isListening) Color.White else colors.ctaText
+                            )
+                        }
+                    }
+                }
             }
 
-            val strokeWidth = when {
-                isZero -> 3.5.dp.toPx()
-                isMajor -> 2.dp.toPx()
-                else -> 1.dp.toPx()
+            if (isWide) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    DialPanel(modifier = Modifier.weight(1f))
+                    ControlsPanel(modifier = Modifier.weight(1f))
+                }
+            } else {
+                DialPanel(modifier = Modifier.fillMaxWidth())
+                ControlsPanel(modifier = Modifier.fillMaxWidth())
             }
-
-            val tickColor = when {
-                isZero -> sweetSpotColor
-                isMajor -> majorTickColor
-                else -> minorTickColor
-            }
-
-            val outerRadius = radius + 10.dp.toPx()
-            val innerRadius = outerRadius - tickLength
-
-            val startX = (pivotX + innerRadius * cos(angleRad)).toFloat()
-            val startY = (pivotY + innerRadius * sin(angleRad)).toFloat()
-            val endX = (pivotX + outerRadius * cos(angleRad)).toFloat()
-            val endY = (pivotY + outerRadius * sin(angleRad)).toFloat()
-
-            drawLine(
-                color = tickColor,
-                start = Offset(startX, startY),
-                end = Offset(endX, endY),
-                strokeWidth = strokeWidth,
-                cap = StrokeCap.Round
-            )
         }
-
-        val needleFraction = (cents / 50f).coerceIn(-1f, 1f)
-        val needleAngleDeg = 270.0 + (needleFraction * 45.0)
-        val needleAngleRad = needleAngleDeg * (PI / 180.0)
-
-        val needleLength = radius * 0.92f
-        val needleTipX = (pivotX + needleLength * cos(needleAngleRad)).toFloat()
-        val needleTipY = (pivotY + needleLength * sin(needleAngleRad)).toFloat()
-
-        val perpAngle = needleAngleRad + (PI / 2.0)
-        val baseWidth = 6.dp.toPx()
-        val baseLeftX = (pivotX + baseWidth * cos(perpAngle)).toFloat()
-        val baseLeftY = (pivotY + baseWidth * sin(perpAngle)).toFloat()
-        val baseRightX = (pivotX - baseWidth * cos(perpAngle)).toFloat()
-        val baseRightY = (pivotY - baseWidth * sin(perpAngle)).toFloat()
-
-        val needlePath = Path().apply {
-            moveTo(needleTipX, needleTipY)
-            lineTo(baseLeftX, baseLeftY)
-            lineTo(baseRightX, baseRightY)
-            close()
-        }
-
-        drawPath(
-            path = needlePath,
-            brush = Brush.linearGradient(
-                colors = listOf(needleColor, needleColor.copy(alpha = 0.78f))
-            )
-        )
-
-        drawCircle(
-            color = pivotOuterColor,
-            radius = 16.dp.toPx(),
-            center = Offset(pivotX, pivotY)
-        )
-        drawCircle(
-            color = needleColor,
-            radius = 8.dp.toPx(),
-            center = Offset(pivotX, pivotY)
-        )
     }
 }

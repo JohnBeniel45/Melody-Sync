@@ -1,582 +1,838 @@
 package com.smamove.melodysync
 
-import android.media.AudioAttributes
-import android.media.AudioFormat
-import android.media.AudioTrack
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.drawText
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlin.math.PI
-import kotlin.math.abs
-import kotlin.math.exp
-import kotlin.math.max
-import kotlin.math.pow
-import kotlin.math.sin
-import kotlin.random.Random
-import kotlin.time.Duration.Companion.milliseconds
-
-enum class ChordCategory(val displayName: String) {
-    ALL("All Chords"),
-    MAJOR("Major"),
-    MINOR("Minor"),
-    SEVENTH("7th Chords"),
-    SUS_ADD("Sus / Add")
-}
-
-data class ChordDiagramData(
-    val name: String,
-    val shortName: String,
-    val category: ChordCategory,
-    val baseFret: Int = 1,
-    val frets: List<Int>,
-    val fingers: List<Int>,
-    val notes: String
-)
-
-val sampleGuitarChords = listOf(
-    ChordDiagramData(
-        name = "C Major",
-        shortName = "C",
-        category = ChordCategory.MAJOR,
-        baseFret = 1,
-        frets = listOf(-1, 3, 2, 0, 1, 0),
-        fingers = listOf(0, 3, 2, 0, 1, 0),
-        notes = "C - E - G"
-    ),
-    ChordDiagramData(
-        name = "A Minor",
-        shortName = "Am",
-        category = ChordCategory.MINOR,
-        baseFret = 1,
-        frets = listOf(-1, 0, 2, 2, 1, 0),
-        fingers = listOf(0, 0, 2, 3, 1, 0),
-        notes = "A - C - E"
-    ),
-    ChordDiagramData(
-        name = "G Major",
-        shortName = "G",
-        category = ChordCategory.MAJOR,
-        baseFret = 1,
-        frets = listOf(3, 2, 0, 0, 0, 3),
-        fingers = listOf(2, 1, 0, 0, 0, 3),
-        notes = "G - B - D"
-    ),
-    ChordDiagramData(
-        name = "E Minor",
-        shortName = "Em",
-        category = ChordCategory.MINOR,
-        baseFret = 1,
-        frets = listOf(0, 2, 2, 0, 0, 0),
-        fingers = listOf(0, 1, 2, 0, 0, 0),
-        notes = "E - G - B"
-    ),
-    ChordDiagramData(
-        name = "D Major",
-        shortName = "D",
-        category = ChordCategory.MAJOR,
-        baseFret = 1,
-        frets = listOf(-1, -1, 0, 2, 3, 2),
-        fingers = listOf(0, 0, 0, 1, 3, 2),
-        notes = "D - F# - A"
-    ),
-    ChordDiagramData(
-        name = "D Minor",
-        shortName = "Dm",
-        category = ChordCategory.MINOR,
-        baseFret = 1,
-        frets = listOf(-1, -1, 0, 2, 3, 1),
-        fingers = listOf(0, 0, 0, 2, 3, 1),
-        notes = "D - F - A"
-    ),
-    ChordDiagramData(
-        name = "F Major (Barre)",
-        shortName = "F",
-        category = ChordCategory.MAJOR,
-        baseFret = 1,
-        frets = listOf(1, 3, 3, 2, 1, 1),
-        fingers = listOf(1, 3, 4, 2, 1, 1),
-        notes = "F - A - C"
-    ),
-    ChordDiagramData(
-        name = "E Major",
-        shortName = "E",
-        category = ChordCategory.MAJOR,
-        baseFret = 1,
-        frets = listOf(0, 2, 2, 1, 0, 0),
-        fingers = listOf(0, 2, 3, 1, 0, 0),
-        notes = "E - G# - B"
-    ),
-    ChordDiagramData(
-        name = "A Major",
-        shortName = "A",
-        category = ChordCategory.MAJOR,
-        baseFret = 1,
-        frets = listOf(-1, 0, 2, 2, 2, 0),
-        fingers = listOf(0, 0, 1, 2, 3, 0),
-        notes = "A - C# - E"
-    ),
-    ChordDiagramData(
-        name = "B7 (Dominant)",
-        shortName = "B7",
-        category = ChordCategory.SEVENTH,
-        baseFret = 1,
-        frets = listOf(-1, 2, 1, 2, 0, 2),
-        fingers = listOf(0, 2, 1, 3, 0, 4),
-        notes = "B - D# - F# - A"
-    ),
-    ChordDiagramData(
-        name = "G7 (Dominant)",
-        shortName = "G7",
-        category = ChordCategory.SEVENTH,
-        baseFret = 1,
-        frets = listOf(3, 2, 0, 0, 0, 1),
-        fingers = listOf(3, 2, 0, 0, 0, 1),
-        notes = "G - B - D - F"
-    ),
-    ChordDiagramData(
-        name = "Cadd9",
-        shortName = "Cadd9",
-        category = ChordCategory.SUS_ADD,
-        baseFret = 1,
-        frets = listOf(-1, 3, 2, 0, 3, 3),
-        fingers = listOf(0, 2, 1, 0, 3, 4),
-        notes = "C - E - G - D"
-    ),
-    ChordDiagramData(
-        name = "Dsus4",
-        shortName = "Dsus4",
-        category = ChordCategory.SUS_ADD,
-        baseFret = 1,
-        frets = listOf(-1, -1, 0, 2, 3, 3),
-        fingers = listOf(0, 0, 0, 1, 3, 4),
-        notes = "D - G - A"
-    ),
-    ChordDiagramData(
-        name = "B Minor (Barre)",
-        shortName = "Bm",
-        category = ChordCategory.MINOR,
-        baseFret = 2,
-        frets = listOf(-1, 1, 3, 3, 2, 1),
-        fingers = listOf(0, 1, 3, 4, 2, 1),
-        notes = "B - D - F#"
-    )
-)
-
-val openStringFrequencies = listOf(82.41f, 110.00f, 146.83f, 196.00f, 246.94f, 329.63f)
-
-fun playSteelAcousticString(frequencyHz: Float, durationSeconds: Double = 1.55) {
-    if (frequencyHz <= 0f) return
-    Thread {
-        var audioTrack: AudioTrack? = null
-        try {
-            val sampleRate = 44100
-            val numSamples = (durationSeconds * sampleRate).toInt()
-            val rawSamples = DoubleArray(numSamples)
-            val pcmSamples = ShortArray(numSamples)
-            val freq = frequencyHz.toDouble()
-
-            val detuneRatio = 2.0.pow(1.8 / 1200.0)
-            val fLow = freq / detuneRatio
-            val fHigh = freq * detuneRatio
-
-            val bodyBoost = if (freq < 180.0) 1.25 else 1.05
-            var prevPickSample = 0.0
-            var peak = 0.001
-
-            for (i in 0 until numSamples) {
-                val t = i.toDouble() / sampleRate
-
-                val pickEnv = exp(-t * 320.0) * (1.0 - exp(-t * 2500.0))
-                val white = Random.nextDouble(-1.0, 1.0)
-                val pickFiltered = 0.65 * prevPickSample + 0.35 * white
-                prevPickSample = pickFiltered
-                val pickTransient = pickFiltered * pickEnv * 0.42
-
-                val h1 = 0.55 * sin(2.0 * PI * fLow * t) + 0.55 * sin(2.0 * PI * fHigh * t)
-                val h2 = (0.42 * bodyBoost) * sin(2.0 * PI * (freq * 2.0) * t) * exp(-2.4 * t)
-                val h3 = 0.24 * sin(2.0 * PI * (freq * 3.0) * t) * exp(-3.8 * t)
-                val h4 = 0.12 * sin(2.0 * PI * (freq * 4.0) * t) * exp(-5.4 * t)
-                val h5 = 0.05 * sin(2.0 * PI * (freq * 5.0) * t) * exp(-7.2 * t)
-
-                val bodyDecay = exp(-1.75 * t)
-                val endFade = ((durationSeconds - t) / 0.06).coerceIn(0.0, 1.0)
-                val startFade = (t / 0.003).coerceIn(0.0, 1.0)
-
-                val stringVoice = (h1 * 0.5 + h2 + h3 + h4 + h5) * bodyDecay
-                val sampleVal = (stringVoice + pickTransient) * startFade * endFade
-                rawSamples[i] = sampleVal
-                peak = max(peak, abs(sampleVal))
-            }
-
-            val gain = 0.86 / peak
-            for (i in 0 until numSamples) {
-                val outVal = (rawSamples[i] * gain).coerceIn(-0.88, 0.88)
-                pcmSamples[i] = (outVal * Short.MAX_VALUE).toInt().toShort()
-            }
-
-            audioTrack = AudioTrack.Builder()
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                        .build()
-                )
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(sampleRate)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                        .build()
-                )
-                .setBufferSizeInBytes(numSamples * 2)
-                .setTransferMode(AudioTrack.MODE_STATIC)
-                .build()
-
-            audioTrack.setVolume(AudioTrack.getMaxVolume())
-            audioTrack.write(pcmSamples, 0, numSamples)
-            audioTrack.play()
-            Thread.sleep((durationSeconds * 1000).toLong() + 25)
-        } catch (_: Exception) {
-        } finally {
-            runCatching {
-                audioTrack?.stop()
-                audioTrack?.release()
-            }
-        }
-    }.start()
-}
-
-fun playGuitarPluckSound(frequency: Float) {
-    playSteelAcousticString(frequency, durationSeconds = 1.45)
-}
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
-fun ChordsScreen() {
-    val isDarkTheme = MaterialTheme.colorScheme.background.red +
-            MaterialTheme.colorScheme.background.green +
-            MaterialTheme.colorScheme.background.blue < 1.2f
+fun ChordsScreen(
+    referencePitchHz: Float = 440f,
+    skillLevel: SkillLevel = SkillLevel.BEGINNER,
+    onSavedToVault: (String) -> Unit = {}
+) {
+    val colors = LocalMelodySyncColors.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
-    val canvasBg = if (isDarkTheme) StudioPalette.DarkCanvas else StudioPalette.LightCanvas
-    val cardSurface = if (isDarkTheme) StudioPalette.DarkSurface else StudioPalette.LightSurface
-    val elevatedSurface = if (isDarkTheme) StudioPalette.DarkSurfaceElevated else StudioPalette.LightSurfaceElevated
-    val primaryText = if (isDarkTheme) StudioPalette.DarkTextPrimary else StudioPalette.LightTextPrimary
-    val secondaryText = if (isDarkTheme) StudioPalette.DarkTextSecondary else StudioPalette.LightTextSecondary
-    val mutedText = if (isDarkTheme) StudioPalette.DarkTextMuted else Color(0xFF71717A)
-    val ctaBg = if (isDarkTheme) StudioPalette.DarkCtaBg else StudioPalette.LightCtaBg
-    val ctaText = if (isDarkTheme) StudioPalette.DarkCtaText else StudioPalette.LightCtaText
-    val accentAmber = if (isDarkTheme) StudioPalette.AccentAmber else Color(0xFFD97706)
-    val rimColor = if (isDarkTheme) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.08f)
-    val spotlightTop = if (isDarkTheme) Color(0xFF291D0A).copy(alpha = 0.45f) else Color(0xFFFFF4D6).copy(alpha = 0.65f)
-
-    var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf(ChordCategory.ALL) }
-    var selectedChord by remember { mutableStateOf(sampleGuitarChords[0]) }
+    var forYouOnly by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedChord by remember { mutableStateOf(GUITAR_CHORDS[0]) }
 
-    val coroutineScope = rememberCoroutineScope()
-    var strummingActiveString by remember { mutableIntStateOf(-1) }
+    var vibratingStrings by remember { mutableStateOf(emptySet<Int>()) }
+    var strumPulseNonce by remember { mutableIntStateOf(0) }
+    var strumMode by remember { mutableStateOf<StrumStrokeType?>(null) }
 
-    fun playStrumAnimation() {
-        TunaBuddyController.react(
-            TunaMood.EXCITED,
-            "Strumming ${selectedChord.name} (${selectedChord.notes})!"
+    var selectedPattern by remember { mutableStateOf(STRUMMING_PATTERNS[1]) }
+    var strumBpm by remember { mutableIntStateOf(STRUMMING_PATTERNS[1].bpmDefault) }
+    var isPracticing by remember { mutableStateOf(false) }
+    var activePatternStepIdx by remember { mutableStateOf<Int?>(null) }
+
+    val progressionChain = remember { mutableStateListOf("G", "D", "Em", "C") }
+    var playingChainIdx by remember { mutableStateOf<Int?>(null) }
+    var isPlayingChain by remember { mutableStateOf(false) }
+
+    var saveModalOpen by remember { mutableStateOf(false) }
+    var riffTitle by remember { mutableStateOf("") }
+    var saveBpmInput by remember { mutableStateOf("96") }
+    var saveKeySignature by remember { mutableStateOf("G Major") }
+    var saveKeyMenuOpen by remember { mutableStateOf(false) }
+    var isSaving by remember { mutableStateOf(false) }
+
+    var activeJob by remember { mutableStateOf<Job?>(null) }
+
+    val filteredChords = remember(selectedCategory, forYouOnly, skillLevel, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        GUITAR_CHORDS.filter { c ->
+            val catOk = when (selectedCategory) {
+                ChordCategory.ALL -> true
+                ChordCategory.BARRE -> c.isBarre || c.difficulty == "Barre"
+                else -> c.category == selectedCategory
+            }
+            val skillOk = !forYouOnly || when (skillLevel) {
+                SkillLevel.BEGINNER -> c.difficulty == "Beginner"
+                SkillLevel.INTERMEDIATE -> c.difficulty == "Intermediate" || c.difficulty == "Barre"
+                SkillLevel.PROFESSIONAL -> c.difficulty == "Professional" ||
+                    c.category == ChordCategory.EXTENDED ||
+                    c.category == ChordCategory.DIM_AUG ||
+                    c.category == ChordCategory.SEVENTH
+            }
+            val qOk = q.isEmpty() ||
+                c.name.lowercase().contains(q) ||
+                c.shortName.lowercase().contains(q) ||
+                c.notes.lowercase().contains(q)
+            catOk && skillOk && qOk
+        }
+    }
+
+    fun stopAllPlayback() {
+        activeJob?.cancel()
+        activeJob = null
+        isPracticing = false
+        isPlayingChain = false
+        playingChainIdx = null
+        activePatternStepIdx = null
+        vibratingStrings = emptySet()
+    }
+
+    fun triggerSingleStrum(directionDown: Boolean, delayMs: Long = 38L) {
+        stopAllPlayback()
+        strumMode = if (directionDown) StrumStrokeType.DOWN else StrumStrokeType.UP
+        strumPulseNonce++
+        activeJob = AcousticGuitarSynth.strumChord(
+            frets = selectedChord.frets,
+            baseFret = selectedChord.baseFret,
+            directionDown = directionDown,
+            strumDelayMs = delayMs,
+            durationSec = 1.75f,
+            referencePitchHz = referencePitchHz,
+            onStringActive = { sIdx ->
+                vibratingStrings = if (sIdx < 0) emptySet() else vibratingStrings + sIdx
+            },
+            onComplete = { vibratingStrings = emptySet() }
         )
-        coroutineScope.launch {
-            for (stringIdx in 0..5) {
-                val fretVal = selectedChord.frets[stringIdx]
-                if (fretVal != -1) {
-                    strummingActiveString = stringIdx
-                    val baseFreq = openStringFrequencies[stringIdx]
-                    val effectiveFret = if (fretVal == 0) 0 else (selectedChord.baseFret - 1 + fretVal)
-                    val stringFreq = (baseFreq * 2.0.pow(effectiveFret / 12.0)).toFloat()
+    }
 
-                    withContext(Dispatchers.IO) {
-                        playSteelAcousticString(stringFreq, durationSeconds = 1.55)
-                    }
-                    delay(80.milliseconds)
+    fun togglePracticeLoop() {
+        if (isPracticing) {
+            stopAllPlayback()
+            return
+        }
+        stopAllPlayback()
+        isPracticing = true
+        activeJob = AcousticGuitarSynth.playChordProgressionWithPattern(
+            progressionText = selectedChord.shortName,
+            pattern = selectedPattern,
+            bpm = strumBpm,
+            referencePitchHz = referencePitchHz,
+            loop = true,
+            onPatternStep = { stepIdx, stroke ->
+                activePatternStepIdx = stepIdx
+                if (stroke != StrumStrokeType.REST) {
+                    strumMode = stroke
+                    strumPulseNonce++
                 }
-            }
-            delay(220.milliseconds)
-            strummingActiveString = -1
-        }
+            },
+            onStringActive = { sIdx ->
+                vibratingStrings = if (sIdx < 0) emptySet() else vibratingStrings + sIdx
+            },
+            onComplete = { stopAllPlayback() }
+        )
     }
 
-    val filteredChords = remember(searchQuery, selectedCategory) {
-        sampleGuitarChords.filter { chord ->
-            val matchesCategory = selectedCategory == ChordCategory.ALL || chord.category == selectedCategory
-            val matchesSearch = chord.name.contains(searchQuery, ignoreCase = true) ||
-                    chord.shortName.contains(searchQuery, ignoreCase = true) ||
-                    chord.notes.contains(searchQuery, ignoreCase = true)
-            matchesCategory && matchesSearch
+    fun togglePlayChain() {
+        if (isPlayingChain) {
+            stopAllPlayback()
+            return
         }
+        if (progressionChain.isEmpty()) return
+        stopAllPlayback()
+        isPlayingChain = true
+        val chainText = progressionChain.joinToString(" - ")
+        activeJob = AcousticGuitarSynth.playChordProgressionWithPattern(
+            progressionText = chainText,
+            pattern = selectedPattern,
+            bpm = strumBpm,
+            referencePitchHz = referencePitchHz,
+            loop = false,
+            onChordStep = { idx, label ->
+                playingChainIdx = idx
+                GUITAR_CHORDS.find { it.shortName.equals(label, ignoreCase = true) }?.let {
+                    selectedChord = it
+                }
+            },
+            onPatternStep = { stepIdx, stroke ->
+                activePatternStepIdx = stepIdx
+                if (stroke != StrumStrokeType.REST) {
+                    strumMode = stroke
+                    strumPulseNonce++
+                }
+            },
+            onStringActive = { sIdx ->
+                vibratingStrings = if (sIdx < 0) emptySet() else vibratingStrings + sIdx
+            },
+            onComplete = { stopAllPlayback() }
+        )
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(canvasBg)
-    ) {
-        Canvas(modifier = Modifier.fillMaxWidth().height(280.dp)) {
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(spotlightTop, Color.Transparent),
-                    center = Offset(size.width * 0.5f, size.height * 0.08f),
-                    radius = size.width * 0.85f
-                ),
-                radius = size.width * 0.85f,
-                center = Offset(size.width * 0.5f, size.height * 0.08f)
-            )
-        }
+    DisposableEffect(Unit) {
+        onDispose { stopAllPlayback() }
+    }
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 18.dp, vertical = 16.dp)
+    @Composable
+    fun LibraryPane(modifier: Modifier = Modifier) {
+        LiquidGlassCard(
+            modifier = modifier,
+            cornerRadius = 26.dp,
+            contentPadding = 16.dp
         ) {
-            Text(
-                text = "Guitar Chord Library",
-                fontSize = 26.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.5).sp,
-                color = primaryText
-            )
-            Text(
-                text = "Interactive Canvas Fretboard & Finger Positions",
-                fontSize = 12.5.sp,
-                color = secondaryText
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { query ->
-                    searchQuery = query
-                    if (query.isNotBlank()) {
-                        TunaBuddyController.react(TunaMood.FOCUSED, "Searching chords for '$query'...")
-                    }
-                },
-                placeholder = {
-                    Text(
-                        text = "Search chords (e.g. C, Em, B7, Barre)...",
-                        color = mutedText,
-                        fontSize = 14.sp
-                    )
-                },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = "Search",
-                        tint = secondaryText,
-                        modifier = Modifier.size(19.dp)
-                    )
-                },
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { searchQuery = "" }) {
-                            Icon(
-                                imageVector = Icons.Default.Clear,
-                                contentDescription = "Clear search",
-                                tint = secondaryText
-                            )
-                        }
-                    }
-                },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = accentAmber,
-                    unfocusedBorderColor = rimColor,
-                    focusedTextColor = primaryText,
-                    unfocusedTextColor = primaryText,
-                    cursorColor = accentAmber,
-                    focusedContainerColor = cardSurface,
-                    unfocusedContainerColor = cardSurface
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "SELECT VOICING",
+                    fontFamily = PlusJakartaFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    letterSpacing = 0.8.sp,
+                    color = colors.textMuted
                 )
-            )
 
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ChordCategory.entries.forEach { category ->
-                    val isSelected = selectedCategory == category
-                    val chipBg by animateColorAsState(
-                        targetValue = if (isSelected) ctaBg else elevatedSurface,
-                        animationSpec = tween(180),
-                        label = "chordCatBg"
-                    )
-                    val chipText by animateColorAsState(
-                        targetValue = if (isSelected) ctaText else secondaryText,
-                        animationSpec = tween(180),
-                        label = "chordCatText"
-                    )
-
-                    Surface(
-                        modifier = Modifier.studioBouncyClick(pressedScale = 0.92f) {
-                            selectedCategory = category
-                            TunaBuddyController.react(
-                                TunaMood.FOCUSED,
-                                "Showing ${category.displayName} voicings!"
-                            )
-                        },
-                        shape = CircleShape,
-                        color = chipBg,
-                        border = BorderStroke(1.dp, if (isSelected) Color.Transparent else rimColor)
-                    ) {
-                        Text(
-                            text = category.displayName,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = chipText,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                // Search Bar (capped at 40 chars) + For You Skill Toggle
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it.take(InputValidator.CHORD_SEARCH_MAX) },
+                    placeholder = { Text("Search C, Em, 7th...", fontSize = 13.sp) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = null,
+                            tint = colors.textMuted,
+                            modifier = Modifier.size(18.dp)
                         )
-                    }
-                }
-            }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = colors.innerWell,
+                        unfocusedContainerColor = colors.innerWell,
+                        focusedBorderColor = colors.amber,
+                        unfocusedBorderColor = colors.borderHairline,
+                        focusedTextColor = colors.textPrimary,
+                        unfocusedTextColor = colors.textPrimary
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
 
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Featured Fretboard Card
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .studioCardSurface(isDark = isDarkTheme, cornerRadius = 24.dp)
-            ) {
+                // For You (Skill Level) + Category Pills
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    CanvasFretboard(
-                        chord = selectedChord,
-                        activeStrumString = strummingActiveString,
-                        isDarkTheme = isDarkTheme,
+                    LiquidGlassPill(
+                        selected = forYouOnly,
+                        activeColor = colors.amber,
+                        onClick = { forYouOnly = !forYouOnly }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.AutoAwesome,
+                                contentDescription = null,
+                                tint = if (forYouOnly) Color(0xFF09090B) else colors.amber,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = "For You (${skillLevel.label})",
+                                fontFamily = PlusJakartaFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                color = if (forYouOnly) Color(0xFF09090B) else colors.textPrimary
+                            )
+                        }
+                    }
+
+                    ChordCategory.entries.forEach { cat ->
+                        val active = cat == selectedCategory
+                        LiquidGlassPill(
+                            selected = active,
+                            activeColor = colors.amber,
+                            onClick = { selectedCategory = cat }
+                        ) {
+                            Text(
+                                text = cat.label,
+                                fontFamily = PlusJakartaFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                color = if (active) Color(0xFF09090B) else colors.textSecondary,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+
+                // 4-Column Compact Scrollable Chord Grid (236.dp max height) or Empty State
+                if (filteredChords.isEmpty()) {
+                    Text(
+                        text = "No matching chord voicings.",
+                        fontFamily = PlusJakartaFontFamily,
+                        fontSize = 12.sp,
+                        color = colors.textMuted,
+                        modifier = Modifier.padding(vertical = 16.dp)
+                    )
+                } else {
+                    val gridState = rememberLazyGridState()
+                    val scrollbarThumbColor = colors.textMuted.copy(alpha = 0.38f)
+                    val scrollbarTrackColor = colors.borderHairline.copy(alpha = 0.4f)
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(4),
+                        state = gridState,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier
-                            .weight(1.1f)
-                            .height(225.dp)
+                            .fillMaxWidth()
+                            .heightIn(max = 236.dp)
+                            .drawWithContent {
+                                drawContent()
+                                val layoutInfo = gridState.layoutInfo
+                                val totalItems = layoutInfo.totalItemsCount
+                                val visibleItems = layoutInfo.visibleItemsInfo.size
+                                if (totalItems > visibleItems && visibleItems > 0) {
+                                    val thumbWidth = 3.dp.toPx()
+                                    val trackX = size.width - thumbWidth
+                                    drawRoundRect(
+                                        color = scrollbarTrackColor,
+                                        topLeft = Offset(trackX, 0f),
+                                        size = Size(thumbWidth, size.height),
+                                        cornerRadius = CornerRadius(thumbWidth / 2f, thumbWidth / 2f)
+                                    )
+                                    val totalRows = (totalItems + 3) / 4
+                                    val firstVisibleRow = gridState.firstVisibleItemIndex / 4
+                                    val visibleRows = (visibleItems + 3) / 4
+                                    val fractionVisible = (visibleRows.toFloat() / totalRows.toFloat()).coerceIn(0.12f, 1f)
+                                    val thumbHeight = (size.height * fractionVisible).coerceAtLeast(24.dp.toPx())
+                                    val maxFirstRow = (totalRows - visibleRows).coerceAtLeast(1)
+                                    val scrollProgress = (firstVisibleRow.toFloat() / maxFirstRow.toFloat()).coerceIn(0f, 1f)
+                                    val thumbY = (size.height - thumbHeight) * scrollProgress
+                                    drawRoundRect(
+                                        color = scrollbarThumbColor,
+                                        topLeft = Offset(trackX, thumbY),
+                                        size = Size(thumbWidth, thumbHeight),
+                                        cornerRadius = CornerRadius(thumbWidth / 2f, thumbWidth / 2f)
+                                    )
+                                }
+                            }
+                            .padding(end = 8.dp)
+                    ) {
+                        items(
+                            items = filteredChords,
+                            key = { it.name }
+                        ) { chord ->
+                            val active = chord.name == selectedChord.name
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(68.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(if (active) colors.amberSoft else colors.innerWell)
+                                    .border(
+                                        1.25.dp,
+                                        if (active) colors.amber else colors.borderHairline,
+                                        RoundedCornerShape(16.dp)
+                                    )
+                                    .pressScale(haptic = true) {
+                                        stopAllPlayback()
+                                        selectedChord = chord
+                                        triggerSingleStrum(directionDown = true, delayMs = 34L)
+                                    }
+                                    .padding(horizontal = 4.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Text(
+                                        text = chord.shortName,
+                                        fontFamily = PlusJakartaFontFamily,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 16.sp,
+                                        maxLines = 1,
+                                        color = if (active) colors.amber else colors.textPrimary
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = chord.difficulty,
+                                        fontFamily = PlusJakartaFontFamily,
+                                        fontSize = 9.sp,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = if (chord.difficulty == "Beginner") colors.emerald else colors.textMuted
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    fun StagePane(modifier: Modifier = Modifier) {
+        Column(
+            modifier = modifier,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Active Chord & Fretboard Card
+            LiquidGlassCard(
+                cornerRadius = 28.dp,
+                elevated = true,
+                contentPadding = 16.dp
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    // Top Row: [C] badge + C Major + Notes/Intervals on left, [Beginner] pill on right
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(colors.amberSoft)
+                                    .border(1.dp, colors.amber.copy(alpha = 0.45f), RoundedCornerShape(14.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = selectedChord.shortName,
+                                    fontFamily = PlusJakartaFontFamily,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 15.sp,
+                                    color = colors.amber
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = selectedChord.name,
+                                    fontFamily = PlusJakartaFontFamily,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 19.sp,
+                                    color = colors.textPrimary
+                                )
+                                Text(
+                                    text = "Notes: ${selectedChord.notes} • Intervals: ${selectedChord.intervals}",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.sp,
+                                    color = colors.textMuted
+                                )
+                            }
+                        }
+
+                        LiquidGlassPill(
+                            activeColor = colors.emerald.copy(alpha = 0.16f),
+                            selected = true
+                        ) {
+                            Text(
+                                text = selectedChord.difficulty,
+                                fontFamily = PlusJakartaFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                color = colors.emerald,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    AnimatedFretboard(
+                        chord = selectedChord,
+                        vibratingStrings = vibratingStrings,
+                        strumPulseNonce = strumPulseNonce,
+                        strumMode = strumMode,
+                        referencePitchHz = referencePitchHz,
+                        onPluckString = { _, freq, _ ->
+                            AcousticGuitarSynth.playString(freq, durationSec = 1.8f, gain = 0.64f)
+                        }
                     )
 
-                    Spacer(modifier = Modifier.width(16.dp))
-
+                    // Web-exact 2x2 Action Buttons below Fretboard
                     Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.Center
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            LiquidGlassPill(
+                                selected = true,
+                                activeColor = colors.ctaBg,
+                                onClick = { triggerSingleStrum(directionDown = true) },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.ArrowDownward,
+                                        contentDescription = null,
+                                        tint = colors.ctaText,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(modifier = Modifier.size(5.dp))
+                                    Text(
+                                        text = "Down Strum",
+                                        fontFamily = PlusJakartaFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        color = colors.ctaText
+                                    )
+                                }
+                            }
+
+                            LiquidGlassPill(
+                                onClick = { triggerSingleStrum(directionDown = false) },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.ArrowUpward,
+                                        contentDescription = null,
+                                        tint = colors.amber,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(modifier = Modifier.size(5.dp))
+                                    Text(
+                                        text = "Up Strum",
+                                        fontFamily = PlusJakartaFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        color = colors.textPrimary
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            LiquidGlassPill(
+                                onClick = { triggerSingleStrum(directionDown = true, delayMs = 140L) },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = colors.emerald,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(modifier = Modifier.size(5.dp))
+                                    Text(
+                                        text = "Arpeggio",
+                                        fontFamily = PlusJakartaFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        color = colors.textPrimary
+                                    )
+                                }
+                            }
+
+                            LiquidGlassPill(
+                                selected = true,
+                                activeColor = colors.copperAmber,
+                                onClick = {
+                                    if (progressionChain.size < 12) {
+                                        progressionChain.add(selectedChord.shortName)
+                                    }
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Add,
+                                        contentDescription = null,
+                                        tint = Color(0xFF09090B),
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(modifier = Modifier.size(5.dp))
+                                    Text(
+                                        text = "Add to Chain",
+                                        fontFamily = PlusJakartaFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        color = Color(0xFF09090B)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Progression Chain + Save Vault (Web-exact: Header -> Chord Well -> Bottom 50/50 Action Row)
+            LiquidGlassCard(cornerRadius = 26.dp, contentPadding = 16.dp) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = selectedChord.shortName,
-                            fontSize = 36.sp,
-                            fontWeight = FontWeight.Black,
-                            color = accentAmber
+                            text = "PROGRESSION CHAIN",
+                            fontFamily = PlusJakartaFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            letterSpacing = 1.1.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            color = colors.textMuted
                         )
-                        Text(
-                            text = selectedChord.name,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = primaryText
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "Notes: ${selectedChord.notes}",
-                            fontSize = 12.5.sp,
-                            color = secondaryText
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = if (selectedChord.baseFret > 1) "Fret Position: ${selectedChord.baseFret}" else "Position: Open Nut",
-                            fontSize = 12.sp,
-                            color = mutedText
-                        )
+                        if (progressionChain.isNotEmpty()) {
+                            Text(
+                                text = "Clear",
+                                fontFamily = PlusJakartaFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                color = colors.terracotta,
+                                modifier = Modifier
+                                    .clickable {
+                                        stopAllPlayback()
+                                        progressionChain.clear()
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
 
-                        Spacer(modifier = Modifier.height(16.dp))
+                    LiquidGlassWell(
+                        cornerRadius = 16.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                    ) {
+                        if (progressionChain.isEmpty()) {
+                            Text(
+                                text = "Tap \"Add to Chain\" to build a progression",
+                                fontFamily = PlusJakartaFontFamily,
+                                fontSize = 12.sp,
+                                color = colors.textMuted
+                            )
+                        } else {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                progressionChain.forEachIndexed { idx, chordSym ->
+                                    val isPlayingThis = playingChainIdx == idx
+                                    LiquidGlassPill(
+                                        selected = isPlayingThis,
+                                        activeColor = colors.amber
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = chordSym,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 12.sp,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                color = if (isPlayingThis) Color(0xFF09090B) else colors.textPrimary,
+                                                modifier = Modifier.clickable {
+                                                    GUITAR_CHORDS.find { it.shortName.equals(chordSym, ignoreCase = true) }?.let {
+                                                        selectedChord = it
+                                                        triggerSingleStrum(directionDown = true)
+                                                    }
+                                                }
+                                            )
+                                            Icon(
+                                                imageVector = Icons.Default.Close,
+                                                contentDescription = "Remove chord",
+                                                tint = if (isPlayingThis) Color(0xFF09090B) else colors.textMuted,
+                                                modifier = Modifier
+                                                    .size(13.dp)
+                                                    .clickable {
+                                                        if (progressionChain.size > 1) progressionChain.removeAt(idx)
+                                                    }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
 
-                        Surface(
-                            modifier = Modifier.studioBouncyClick(pressedScale = 0.91f) {
-                                playStrumAnimation()
-                            },
-                            shape = CircleShape,
-                            color = ctaBg
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        LiquidGlassPill(
+                            selected = true,
+                            activeColor = if (isPlayingChain) colors.terracotta else colors.ctaBg,
+                            onClick = { togglePlayChain() },
+                            modifier = Modifier.weight(1f)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.PlayArrow,
-                                    contentDescription = "Strum Chord",
-                                    tint = ctaText,
-                                    modifier = Modifier.size(18.dp)
+                                    imageVector = if (isPlayingChain) Icons.Default.Stop else Icons.Default.PlayArrow,
+                                    contentDescription = null,
+                                    tint = if (isPlayingChain) Color.White else colors.ctaText,
+                                    modifier = Modifier.size(15.dp)
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
+                                Spacer(modifier = Modifier.size(5.dp))
                                 Text(
-                                    text = "Strum",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = ctaText
+                                    text = if (isPlayingChain) "Stop Chain" else "Play Chain",
+                                    fontFamily = PlusJakartaFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = if (isPlayingChain) Color.White else colors.ctaText
+                                )
+                            }
+                        }
+
+                        LiquidGlassPill(
+                            selected = true,
+                            activeColor = colors.amber,
+                            onClick = {
+                                riffTitle = progressionChain.joinToString(" - ")
+                                saveBpmInput = strumBpm.toString()
+                                saveKeySignature = InputValidator.detectKeyFromChords(progressionChain.toList())
+                                saveModalOpen = true
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.BookmarkAdd,
+                                    contentDescription = null,
+                                    tint = Color(0xFF09090B),
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.size(5.dp))
+                                Text(
+                                    text = "Save Vault",
+                                    fontFamily = PlusJakartaFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = Color(0xFF09090B)
                                 )
                             }
                         }
@@ -584,222 +840,297 @@ fun ChordsScreen() {
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            // Strumming Coach
+            LiquidGlassCard(cornerRadius = 26.dp, contentPadding = 16.dp) {
+                StrummingCoach(
+                    selectedPattern = selectedPattern,
+                    onSelectPattern = {
+                        selectedPattern = it
+                        strumBpm = it.bpmDefault
+                    },
+                    bpm = strumBpm,
+                    onBpmChange = { strumBpm = it },
+                    isPracticing = isPracticing,
+                    onTogglePractice = { togglePracticeLoop() },
+                    activeStepIndex = activePatternStepIdx,
+                    skillLevel = skillLevel
+                )
+            }
+        }
+    }
 
-            Text(
-                text = "Browse Library (${filteredChords.size})",
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = primaryText
-            )
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isWide = maxWidth >= 760.dp
+        var voiceMenuOpen by remember { mutableStateOf(false) }
+        val activeVoice = GuitarVoiceState.selectedVoice
 
-            Spacer(modifier = Modifier.height(10.dp))
-
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(3),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(bottom = 96.dp),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                items(filteredChords, key = { it.shortName }) { chord ->
-                    val isSelected = chord.shortName == selectedChord.shortName
-
-                    Surface(
-                        modifier = Modifier.studioBouncyClick(pressedScale = 0.92f) {
-                            selectedChord = chord
-                            TunaBuddyController.react(
-                                TunaMood.EXCITED,
-                                "Loaded ${chord.name}—notes: ${chord.notes}!"
-                            )
-                        },
-                        shape = RoundedCornerShape(16.dp),
-                        color = if (isSelected) ctaBg else cardSurface,
-                        border = BorderStroke(
-                            width = if (isSelected) 1.5.dp else 1.dp,
-                            color = if (isSelected) accentAmber else rimColor
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Bold Chord Library Header + 26 Voicings Badge + Guitar Voice Dropdown
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Chord Library",
+                    fontFamily = PlusJakartaFontFamily,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 28.sp,
+                    color = colors.textPrimary
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    LiquidGlassPill {
+                        Text(
+                            text = "${filteredChords.size} Voicings",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.amber,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                         )
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(vertical = 13.dp, horizontal = 8.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
+                    }
+
+                    Box {
+                        LiquidGlassPill(onClick = { voiceMenuOpen = true }) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.MusicNote,
+                                    contentDescription = null,
+                                    tint = colors.amber,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = activeVoice.shortLabel,
+                                    fontFamily = PlusJakartaFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp,
+                                    color = colors.textPrimary
+                                )
+                                Icon(
+                                    imageVector = Icons.Default.KeyboardArrowDown,
+                                    contentDescription = "Select Guitar Voice",
+                                    tint = colors.textMuted,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+                        DropdownMenu(
+                            expanded = voiceMenuOpen,
+                            onDismissRequest = { voiceMenuOpen = false },
+                            modifier = Modifier.background(if (colors.isDark) Color(0xFF18181C) else Color.White)
                         ) {
-                            Text(
-                                text = chord.shortName,
-                                fontSize = 20.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isSelected) ctaText else primaryText
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = chord.category.displayName,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = if (isSelected) accentAmber else mutedText
-                            )
+                            GuitarVoice.entries.forEach { voice ->
+                                val selected = voice == activeVoice
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text(
+                                                text = voice.label,
+                                                fontFamily = PlusJakartaFontFamily,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                                fontSize = 13.sp,
+                                                color = if (selected) colors.amber else colors.textPrimary
+                                            )
+                                            Text(
+                                                text = voice.description,
+                                                fontFamily = PlusJakartaFontFamily,
+                                                fontSize = 10.sp,
+                                                color = colors.textMuted
+                                            )
+                                        }
+                                    },
+                                    trailingIcon = if (selected) {
+                                        {
+                                            Icon(
+                                                imageVector = Icons.Default.Check,
+                                                contentDescription = null,
+                                                tint = colors.amber,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    } else null,
+                                    onClick = {
+                                        GuitarVoiceState.selectedVoice = voice
+                                        voiceMenuOpen = false
+                                    }
+                                )
+                            }
                         }
                     }
                 }
             }
+
+            if (isWide) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    LibraryPane(modifier = Modifier.weight(0.95f))
+                    StagePane(modifier = Modifier.weight(1.25f))
+                }
+            } else {
+                LibraryPane(modifier = Modifier.fillMaxWidth())
+                StagePane(modifier = Modifier.fillMaxWidth())
+            }
         }
     }
-}
 
-@Composable
-fun CanvasFretboard(
-    chord: ChordDiagramData,
-    activeStrumString: Int,
-    isDarkTheme: Boolean = true,
-    modifier: Modifier = Modifier
-) {
-    val textMeasurer = rememberTextMeasurer()
-    var dotPopTarget by remember { mutableStateOf(1f) }
+    if (saveModalOpen) {
+        val titleVal = InputValidator.validateRiffTitle(riffTitle)
+        val bpmVal = InputValidator.validateBpm(saveBpmInput)
+        val canSave = titleVal.valid && bpmVal.valid && progressionChain.isNotEmpty() && !isSaving
 
-    LaunchedEffect(chord.shortName) {
-        dotPopTarget = 0.65f
-        delay(25.milliseconds)
-        dotPopTarget = 1f
-    }
-
-    val dotPopScale by animateFloatAsState(
-        targetValue = dotPopTarget,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMediumLow
-        ),
-        label = "fretDotPopScale"
-    )
-
-    val nutColor = if (isDarkTheme) Color(0xFFF4F4F5) else Color(0xFF18181B)
-    val fretColor = if (isDarkTheme) Color(0xFF3F3F46) else Color(0xFFD4D4D8)
-    val stringColor = if (isDarkTheme) Color(0xFF71717A) else Color(0xFFA1A1AA)
-    val activeStrumColor = if (isDarkTheme) StudioPalette.AccentLiveGreen else Color(0xFF16A34A)
-    val accentAmber = if (isDarkTheme) StudioPalette.AccentAmber else Color(0xFFD97706)
-    val mutedMarkColor = if (isDarkTheme) StudioPalette.AccentError else Color(0xFFDC2626)
-
-    Canvas(modifier = modifier) {
-        val width = size.width
-        val height = size.height
-
-        val topPadding = 32.dp.toPx()
-        val bottomPadding = 18.dp.toPx()
-        val sidePadding = 24.dp.toPx()
-
-        val fretboardWidth = width - (sidePadding * 2)
-        val fretboardHeight = height - topPadding - bottomPadding
-
-        val numStrings = 6
-        val numFrets = 5
-
-        val stringSpacing = fretboardWidth / (numStrings - 1)
-        val fretSpacing = fretboardHeight / numFrets
-
-        if (chord.baseFret > 1) {
-            val fretLabel = "${chord.baseFret}fr"
-            val textLayout = textMeasurer.measure(
-                text = fretLabel,
-                style = TextStyle(
-                    fontSize = 11.sp,
+        AlertDialog(
+            onDismissRequest = { saveModalOpen = false },
+            containerColor = if (colors.isDark) Color(0xFF18181C) else Color(0xFFFFFFFF),
+            title = {
+                Text(
+                    text = "Save to Riff Vault",
+                    fontFamily = PlusJakartaFontFamily,
                     fontWeight = FontWeight.Bold,
-                    color = accentAmber
+                    color = colors.textPrimary
                 )
-            )
-            drawText(
-                textMeasurer = textMeasurer,
-                text = fretLabel,
-                topLeft = Offset(
-                    sidePadding - textLayout.size.width - 4.dp.toPx(),
-                    topPadding + (fretSpacing / 2f) - (textLayout.size.height / 2f)
-                ),
-                style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Bold, color = accentAmber)
-            )
-        }
-
-        if (chord.baseFret == 1) {
-            drawLine(
-                color = nutColor,
-                start = Offset(sidePadding, topPadding),
-                end = Offset(sidePadding + fretboardWidth, topPadding),
-                strokeWidth = 5.5.dp.toPx(),
-                cap = StrokeCap.Square
-            )
-        } else {
-            drawLine(
-                color = fretColor,
-                start = Offset(sidePadding, topPadding),
-                end = Offset(sidePadding + fretboardWidth, topPadding),
-                strokeWidth = 2.dp.toPx()
-            )
-        }
-
-        for (fret in 1..numFrets) {
-            val y = topPadding + (fret * fretSpacing)
-            drawLine(
-                color = fretColor,
-                start = Offset(sidePadding, y),
-                end = Offset(sidePadding + fretboardWidth, y),
-                strokeWidth = 1.5.dp.toPx()
-            )
-        }
-
-        for (stringIdx in 0 until numStrings) {
-            val x = sidePadding + (stringIdx * stringSpacing)
-            val strokeWidth = (3.4f - (stringIdx * 0.42f)).coerceAtLeast(1.0f).dp.toPx()
-            val isStrummed = activeStrumString == stringIdx
-
-            drawLine(
-                color = if (isStrummed) activeStrumColor else stringColor,
-                start = Offset(x, topPadding),
-                end = Offset(x, topPadding + fretboardHeight),
-                strokeWidth = if (isStrummed) strokeWidth * 1.75f else strokeWidth
-            )
-
-            val fretValue = chord.frets[stringIdx]
-            val markerText = when (fretValue) {
-                -1 -> "X"
-                0 -> "O"
-                else -> ""
-            }
-
-            if (markerText.isNotEmpty()) {
-                val markerColor = if (fretValue == -1) mutedMarkColor else activeStrumColor
-                val textLayout = textMeasurer.measure(
-                    text = markerText,
-                    style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Bold, color = markerColor)
-                )
-                drawText(
-                    textMeasurer = textMeasurer,
-                    text = markerText,
-                    topLeft = Offset(x - (textLayout.size.width / 2f), topPadding - 20.dp.toPx()),
-                    style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Bold, color = markerColor)
-                )
-            }
-
-            if (fretValue > 0 && fretValue <= numFrets) {
-                val dotY = topPadding + ((fretValue - 0.5f) * fretSpacing)
-                val dotRadius = 9.dp.toPx() * dotPopScale
-
-                drawCircle(
-                    color = accentAmber,
-                    radius = dotRadius,
-                    center = Offset(x, dotY)
-                )
-
-                val fingerNum = chord.fingers[stringIdx]
-                if (fingerNum > 0) {
-                    val fingerText = fingerNum.toString()
-                    val textLayout = textMeasurer.measure(
-                        text = fingerText,
-                        style = TextStyle(fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF1A1000))
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Progression: ${progressionChain.joinToString(" - ")}",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                        color = colors.amber
                     )
-                    drawText(
-                        textMeasurer = textMeasurer,
-                        text = fingerText,
-                        topLeft = Offset(x - (textLayout.size.width / 2f), dotY - (textLayout.size.height / 2f)),
-                        style = TextStyle(fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF1A1000))
+                    OutlinedTextField(
+                        value = riffTitle,
+                        onValueChange = { riffTitle = it.replace("|||", "").take(InputValidator.RIFF_TITLE_MAX) },
+                        label = { Text("Riff Title") },
+                        isError = riffTitle.isNotEmpty() && !titleVal.valid,
+                        supportingText = if (riffTitle.isNotEmpty() && titleVal.error != null) {
+                            { Text(titleVal.error, color = colors.terracotta, fontSize = 11.sp) }
+                        } else null,
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
                     )
+                    OutlinedTextField(
+                        value = saveBpmInput,
+                        onValueChange = { saveBpmInput = InputValidator.sanitizeDigitsOnly(it).take(3) },
+                        label = { Text("Tempo BPM (40–240)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        isError = !bpmVal.valid,
+                        supportingText = if (bpmVal.error != null) {
+                            { Text(bpmVal.error, color = colors.terracotta, fontSize = 11.sp) }
+                        } else null,
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box {
+                            LiquidGlassPill(onClick = { saveKeyMenuOpen = true }) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = saveKeySignature,
+                                        fontFamily = PlusJakartaFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        color = colors.textPrimary
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Default.KeyboardArrowDown,
+                                        contentDescription = "Select Key Signature",
+                                        tint = colors.textMuted,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
+                            DropdownMenu(
+                                expanded = saveKeyMenuOpen,
+                                onDismissRequest = { saveKeyMenuOpen = false }
+                            ) {
+                                InputValidator.VALID_KEY_SIGNATURES.forEach { keyOpt ->
+                                    DropdownMenuItem(
+                                        text = { Text(keyOpt, fontSize = 13.sp) },
+                                        onClick = {
+                                            saveKeySignature = keyOpt
+                                            saveKeyMenuOpen = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        LiquidGlassPill(
+                            selected = true,
+                            activeColor = colors.amberSoft,
+                            onClick = {
+                                saveKeySignature = InputValidator.detectKeyFromChords(progressionChain.toList())
+                            }
+                        ) {
+                            Text(
+                                text = "Auto-Detect Key",
+                                fontFamily = PlusJakartaFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                color = colors.amber,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = canSave,
+                    onClick = {
+                        if (!canSave) return@Button
+                        isSaving = true
+                        val owner = SessionManager.getUserEmail(context)?.takeIf { !SessionManager.isGuest(context) }
+                            ?: "guest"
+                        val today = SimpleDateFormat("MMM d, yyyy", Locale.US).format(Date())
+                        val newRiff = RiffIdea(
+                            title = titleVal.cleaned,
+                            tuning = "Standard E (E-A-D-G-B-E)",
+                            progression = progressionChain.joinToString(" - "),
+                            tempoBpm = bpmVal.numericValue ?: strumBpm,
+                            keySignature = saveKeySignature,
+                            notes = "Pattern: ${selectedPattern.name}",
+                            dateCreated = today
+                        )
+                        scope.launch {
+                            VaultRepository.insertRiff(newRiff, owner)
+                            isSaving = false
+                            saveModalOpen = false
+                            onSavedToVault(newRiff.title)
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.amber,
+                        contentColor = Color(0xFF09090B)
+                    )
+                ) {
+                    Text(if (isSaving) "Saving..." else "Save", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { saveModalOpen = false }) {
+                    Text("Cancel", color = colors.textSecondary)
                 }
             }
-        }
+        )
     }
 }

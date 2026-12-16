@@ -1,23 +1,9 @@
 package com.smamove.melodysync
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,39 +11,35 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Speed
-import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -67,20 +49,17 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.UUID
 
 data class RiffIdea(
@@ -98,265 +77,358 @@ val tuningPresets = listOf(
     "Standard E (E-A-D-G-B-E)",
     "Drop D (D-A-D-G-B-E)",
     "DADGAD",
-    "Half Step Down (Eb-Ab-Db-Gb-Bb-Eb)",
+    "Open G (D-G-D-G-B-D)",
     "Open D (D-A-D-F#-A-D)",
-    "Open G (D-G-D-G-B-D)"
-)
-
-private val vaultBouncySpring = spring<Float>(
-    dampingRatio = Spring.DampingRatioMediumBouncy,
-    stiffness = Spring.StiffnessMediumLow
+    "Half Step Down (Eb-Ab-Db-Gb-Bb-Eb)"
 )
 
 @Composable
-fun VaultScreen() {
+fun VaultScreen(
+    referencePitchHz: Float = 440f,
+    showBackToProfile: Boolean = false,
+    onBackToProfile: () -> Unit = {}
+) {
+    val colors = LocalMelodySyncColors.current
     val context = LocalContext.current
-    val currentUserEmail = remember { SessionManager.getUserEmail(context) ?: "" }
-    val isGuest = remember { SessionManager.isGuest(context) }
+    val scope = rememberCoroutineScope()
 
-    val isDarkTheme = MaterialTheme.colorScheme.background.red +
-            MaterialTheme.colorScheme.background.green +
-            MaterialTheme.colorScheme.background.blue < 1.2f
+    val ownerEmail = remember {
+        val guest = SessionManager.isGuest(context)
+        val email = SessionManager.getUserEmail(context)?.trim()?.lowercase()
+        if (guest || email.isNullOrBlank()) "guest" else email
+    }
 
-    val canvasBg = if (isDarkTheme) StudioPalette.DarkCanvas else StudioPalette.LightCanvas
-    val cardSurface = if (isDarkTheme) StudioPalette.DarkSurface else StudioPalette.LightSurface
-    val primaryText = if (isDarkTheme) StudioPalette.DarkTextPrimary else StudioPalette.LightTextPrimary
-    val secondaryText = if (isDarkTheme) StudioPalette.DarkTextSecondary else StudioPalette.LightTextSecondary
-    val mutedText = if (isDarkTheme) StudioPalette.DarkTextMuted else Color(0xFF71717A)
-    val ctaBg = if (isDarkTheme) StudioPalette.DarkCtaBg else StudioPalette.LightCtaBg
-    val ctaText = if (isDarkTheme) StudioPalette.DarkCtaText else StudioPalette.LightCtaText
-    val accentAmber = if (isDarkTheme) StudioPalette.AccentAmber else Color(0xFFD97706)
-    val accentAmberSoft = if (isDarkTheme) StudioPalette.AccentAmberSoft else Color(0xFFFFF3D6)
-    val rimColor = if (isDarkTheme) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.08f)
-    val spotlightTop = if (isDarkTheme) Color(0xFF291D0A).copy(alpha = 0.45f) else Color(0xFFFFF4D6).copy(alpha = 0.65f)
-
-    val riffList = remember { mutableStateListOf<RiffIdea>() }
+    val riffs = remember { mutableStateListOf<RiffIdea>() }
     var isLoading by remember { mutableStateOf(true) }
     var searchQuery by remember { mutableStateOf("") }
-    var showAddDialog by remember { mutableStateOf(false) }
+    var selectedPattern by remember { mutableStateOf(STRUMMING_PATTERNS[1]) }
+    var playingRiffId by remember { mutableStateOf<String?>(null) }
+    var playJob by remember { mutableStateOf<Job?>(null) }
 
-    val clipboardManager = LocalClipboardManager.current
-    val snackbarHostState = remember { SnackbarHostState() }
-    val coroutineScope = rememberCoroutineScope()
+    var createOpen by remember { mutableStateOf(false) }
+    var deleteTarget by remember { mutableStateOf<RiffIdea?>(null) }
+    var draftTitle by remember { mutableStateOf("") }
+    var draftProgression by remember { mutableStateOf("G - D - Em - C") }
+    var draftBpm by remember { mutableStateOf("96") }
+    var draftKeySignature by remember { mutableStateOf("G Major") }
+    var keyMenuOpen by remember { mutableStateOf(false) }
+    var draftNotes by remember { mutableStateOf("") }
+    var isSaving by remember { mutableStateOf(false) }
 
-    val fabInteraction = remember { MutableInteractionSource() }
-    val isFabPressed by fabInteraction.collectIsPressedAsState()
-    val fabScale by animateFloatAsState(
-        targetValue = if (isFabPressed) 0.88f else 1f,
-        animationSpec = vaultBouncySpring,
-        label = "vaultFabScale"
-    )
-
-    suspend fun loadUserRiffs() {
+    LaunchedEffect(ownerEmail) {
         isLoading = true
-        riffList.clear()
-        if (!isGuest && currentUserEmail.isNotBlank()) {
-            val userRiffs = VaultRepository.fetchRiffs(currentUserEmail)
-            riffList.addAll(userRiffs)
-        }
+        val loaded = VaultRepository.fetchRiffs(ownerEmail)
+        riffs.clear()
+        riffs.addAll(loaded)
         isLoading = false
     }
 
-    LaunchedEffect(currentUserEmail) {
-        loadUserRiffs()
+    DisposableEffect(Unit) {
+        onDispose { playJob?.cancel() }
     }
 
-    val filteredRiffs = remember(searchQuery, riffList.toList()) {
-        if (searchQuery.isBlank()) {
-            riffList.toList()
-        } else {
-            riffList.filter {
-                it.title.contains(searchQuery, ignoreCase = true) ||
-                        it.progression.contains(searchQuery, ignoreCase = true) ||
-                        it.tuning.contains(searchQuery, ignoreCase = true) ||
-                        it.notes.contains(searchQuery, ignoreCase = true)
-            }
+    val filtered = remember(riffs.size, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) riffs.toList()
+        else riffs.filter {
+            it.title.lowercase().contains(q) ||
+                it.progression.lowercase().contains(q) ||
+                it.tuning.lowercase().contains(q) ||
+                it.keySignature.lowercase().contains(q)
         }
     }
 
-    Scaffold(
-        containerColor = canvasBg,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        floatingActionButton = {
-            FloatingActionButton(
-                onClick = {
-                    triggerCrispAppleHaptic(context)
-                    showAddDialog = true
-                },
-                interactionSource = fabInteraction,
-                shape = CircleShape,
-                containerColor = ctaBg,
-                contentColor = ctaText,
-                modifier = Modifier.scale(fabScale)
-            ) {
-                Icon(imageVector = Icons.Default.Add, contentDescription = "Add Riff Idea")
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        if (showBackToProfile) {
+            LiquidGlassPill(onClick = onBackToProfile) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back to Profile",
+                        tint = colors.amber,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = "Back to Profile",
+                        fontFamily = PlusJakartaFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        color = colors.textPrimary
+                    )
+                }
             }
         }
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(canvasBg)
-                .padding(innerPadding)
+
+        // Header
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Canvas(modifier = Modifier.fillMaxWidth().height(280.dp)) {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(spotlightTop, Color.Transparent),
-                        center = Offset(size.width * 0.5f, size.height * 0.08f),
-                        radius = size.width * 0.85f
-                    ),
-                    radius = size.width * 0.85f,
-                    center = Offset(size.width * 0.5f, size.height * 0.08f)
+            Column {
+                Text(
+                    text = "Riff Vault",
+                    fontFamily = PlusJakartaFontFamily,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 28.sp,
+                    color = colors.textPrimary
+                )
+                Text(
+                    text = "${riffs.size} saved progressions • Cloud Synced",
+                    fontFamily = PlusJakartaFontFamily,
+                    fontSize = 13.sp,
+                    color = colors.textMuted
                 )
             }
 
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 18.dp, vertical = 14.dp)
+            LiquidGlassPill(
+                selected = true,
+                activeColor = colors.amber,
+                onClick = {
+                    draftTitle = ""
+                    draftProgression = "G - D - Em - C"
+                    draftBpm = "96"
+                    draftNotes = ""
+                    createOpen = true
+                }
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Musician Riff Vault",
-                            fontSize = 26.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.5).sp,
-                            color = primaryText
-                        )
-                        Text(
-                            text = if (isGuest) "Guest mode (sign in for cloud sync)" else "Private vault for $currentUserEmail",
-                            fontSize = 12.5.sp,
-                            color = secondaryText
-                        )
-                    }
-
-                    Surface(
-                        shape = CircleShape,
-                        color = accentAmberSoft,
-                        border = BorderStroke(1.dp, accentAmber.copy(alpha = 0.35f))
-                    ) {
-                        Text(
-                            text = "${riffList.size} Saved",
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = accentAmber
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = null,
+                        tint = Color(0xFF09090B),
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "New Riff",
+                        fontFamily = PlusJakartaFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        color = Color(0xFF09090B)
+                    )
                 }
+            }
+        }
 
-                Spacer(modifier = Modifier.height(14.dp))
-
+        // Search + Playback Pattern Selector
+        LiquidGlassCard(cornerRadius = 24.dp, contentPadding = 12.dp) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = {
-                        Text(
-                            text = "Search riff ideas, chords, or notes...",
-                            color = mutedText,
-                            fontSize = 14.sp
-                        )
-                    },
+                    placeholder = { Text("Search saved riffs or chords...", fontSize = 13.sp) },
                     leadingIcon = {
                         Icon(
                             imageVector = Icons.Default.Search,
-                            contentDescription = "Search Riffs",
-                            tint = secondaryText,
-                            modifier = Modifier.size(19.dp)
+                            contentDescription = null,
+                            tint = colors.textMuted,
+                            modifier = Modifier.size(18.dp)
                         )
                     },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = accentAmber,
-                        unfocusedBorderColor = rimColor,
-                        focusedTextColor = primaryText,
-                        unfocusedTextColor = primaryText,
-                        cursorColor = accentAmber,
-                        focusedContainerColor = cardSurface,
-                        unfocusedContainerColor = cardSurface
-                    )
+                        focusedContainerColor = colors.innerWell,
+                        unfocusedContainerColor = colors.innerWell,
+                        focusedBorderColor = colors.amber,
+                        unfocusedBorderColor = colors.borderHairline,
+                        focusedTextColor = colors.textPrimary,
+                        unfocusedTextColor = colors.textPrimary
+                    ),
+                    modifier = Modifier.fillMaxWidth()
                 )
 
-                Spacer(modifier = Modifier.height(14.dp))
-
-                if (isLoading) {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator(color = accentAmber)
-                    }
-                } else if (filteredRiffs.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(32.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(
-                                imageVector = Icons.Default.MusicNote,
-                                contentDescription = null,
-                                tint = mutedText,
-                                modifier = Modifier.size(46.dp)
-                            )
-                            Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    STRUMMING_PATTERNS.forEach { pat ->
+                        val active = pat.id == selectedPattern.id
+                        LiquidGlassPill(
+                            selected = active,
+                            activeColor = colors.amber,
+                            onClick = { selectedPattern = pat }
+                        ) {
                             Text(
-                                text = "No Saved Riffs Yet",
-                                fontSize = 16.sp,
+                                text = pat.shortLabel,
+                                fontFamily = PlusJakartaFontFamily,
                                 fontWeight = FontWeight.SemiBold,
-                                color = primaryText
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = "Tap the + button below to save your first progression.",
-                                fontSize = 13.sp,
-                                color = secondaryText
+                                fontSize = 11.sp,
+                                color = if (active) Color(0xFF09090B) else colors.textSecondary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                             )
                         }
                     }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = 96.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                }
+            }
+        }
+
+        if (isLoading) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(color = colors.amber)
+            }
+        } else if (filtered.isEmpty()) {
+            LiquidGlassCard(
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = 24.dp,
+                contentPadding = 24.dp
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Bookmark,
+                        contentDescription = null,
+                        tint = colors.amber,
+                        modifier = Modifier.size(32.dp)
+                    )
+                    Text(
+                        text = "No riffs in your Vault yet",
+                        fontFamily = PlusJakartaFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        color = colors.textPrimary
+                    )
+                    Text(
+                        text = "Save progressions from Chords or Tuna AI, or tap New Riff above.",
+                        fontFamily = PlusJakartaFontFamily,
+                        fontSize = 12.sp,
+                        color = colors.textMuted
+                    )
+                }
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(filtered, key = { it.id }) { riff ->
+                    val isPlaying = playingRiffId == riff.id
+                    LiquidGlassCard(
+                        cornerRadius = 24.dp,
+                        elevated = isPlaying,
+                        contentPadding = 16.dp
                     ) {
-                        items(filteredRiffs, key = { it.id }) { riff ->
-                            RiffIdeaCard(
-                                riff = riff,
-                                isDarkTheme = isDarkTheme,
-                                onCopyProgression = {
-                                    clipboardManager.setText(AnnotatedString(riff.progression))
-                                    coroutineScope.launch {
-                                        snackbarHostState.showSnackbar("Copied '${riff.progression}' to clipboard")
-                                    }
-                                },
-                                onDelete = {
-                                    coroutineScope.launch {
-                                        if (!isGuest && currentUserEmail.isNotBlank()) {
-                                            VaultRepository.deleteRiff(riff.id, currentUserEmail)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = riff.title,
+                                        fontFamily = PlusJakartaFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 16.sp,
+                                        color = colors.textPrimary
+                                    )
+                                    Text(
+                                        text = "${riff.tempoBpm} BPM • ${riff.tuning} • ${riff.dateCreated}",
+                                        fontFamily = PlusJakartaFontFamily,
+                                        fontSize = 11.sp,
+                                        color = colors.textMuted
+                                    )
+                                }
+
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    LiquidGlassPill(
+                                        selected = true,
+                                        activeColor = if (isPlaying) colors.terracotta else colors.amber,
+                                        onClick = {
+                                            if (isPlaying) {
+                                                playJob?.cancel()
+                                                playingRiffId = null
+                                            } else {
+                                                playJob?.cancel()
+                                                playingRiffId = riff.id
+                                                playJob = AcousticGuitarSynth.playChordProgressionWithPattern(
+                                                    progressionText = riff.progression,
+                                                    pattern = selectedPattern,
+                                                    bpm = riff.tempoBpm.coerceIn(50, 180),
+                                                    referencePitchHz = referencePitchHz,
+                                                    onComplete = { playingRiffId = null }
+                                                )
+                                            }
                                         }
-                                        riffList.remove(riff)
-                                        snackbarHostState.showSnackbar("Deleted '${riff.title}'")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isPlaying) Icons.Default.Stop else Icons.Default.PlayArrow,
+                                                contentDescription = null,
+                                                tint = if (isPlaying) Color.White else Color(0xFF09090B),
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = if (isPlaying) "Stop" else "Play",
+                                                fontFamily = PlusJakartaFontFamily,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 11.sp,
+                                                color = if (isPlaying) Color.White else Color(0xFF09090B)
+                                            )
+                                        }
                                     }
-                                },
-                                modifier = Modifier.animateItem(
-                                    fadeInSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                                    placementSpec = spring(
-                                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                                        stiffness = Spring.StiffnessMediumLow
-                                    ),
-                                    fadeOutSpec = spring(stiffness = Spring.StiffnessMedium)
+
+                                    IconButton(onClick = { deleteTarget = riff }) {
+                                        Icon(
+                                            imageVector = Icons.Default.DeleteOutline,
+                                            contentDescription = "Delete riff",
+                                            tint = colors.terracotta,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            LiquidGlassWell(
+                                cornerRadius = 14.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                            ) {
+                                Text(
+                                    text = riff.progression,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    color = colors.amber
                                 )
-                            )
+                            }
+
+                            if (riff.notes.isNotBlank()) {
+                                Text(
+                                    text = riff.notes,
+                                    fontFamily = PlusJakartaFontFamily,
+                                    fontSize = 12.sp,
+                                    color = colors.textSecondary
+                                )
+                            }
                         }
                     }
                 }
@@ -364,431 +436,210 @@ fun VaultScreen() {
         }
     }
 
-    if (showAddDialog) {
-        NewRiffDialog(
-            isDarkTheme = isDarkTheme,
-            onDismiss = { showAddDialog = false },
-            onSave = { newRiff ->
-                showAddDialog = false
-                coroutineScope.launch {
-                    if (isGuest || currentUserEmail.isBlank()) {
-                        riffList.add(0, newRiff)
-                        snackbarHostState.showSnackbar("Saved locally (sign in to sync across devices)")
-                    } else {
-                        val savedRiff = VaultRepository.insertRiff(newRiff, currentUserEmail)
-                        if (savedRiff != null) {
-                            loadUserRiffs()
-                            snackbarHostState.showSnackbar("Saved '${savedRiff.title}' to your account")
-                        } else {
-                            snackbarHostState.showSnackbar("Failed to sync riff—check internet connection")
+    if (createOpen) {
+        val titleVal = InputValidator.validateRiffTitle(draftTitle)
+        val progVal = InputValidator.validateChordProgression(draftProgression)
+        val bpmVal = InputValidator.validateBpm(draftBpm)
+        val keyVal = InputValidator.validateKeySignature(draftKeySignature)
+        val canSave = titleVal.valid && progVal.valid && bpmVal.valid && keyVal.valid && !isSaving
+
+        AlertDialog(
+            onDismissRequest = { createOpen = false },
+            containerColor = if (colors.isDark) Color(0xFF18181C) else Color.White,
+            title = {
+                Text(
+                    text = "New Vault Riff",
+                    fontFamily = PlusJakartaFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.textPrimary
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = draftTitle,
+                        onValueChange = { draftTitle = it.replace("|||", "").take(InputValidator.RIFF_TITLE_MAX) },
+                        label = { Text("Title (2–40 chars)") },
+                        isError = draftTitle.isNotEmpty() && !titleVal.valid,
+                        supportingText = if (draftTitle.isNotEmpty() && titleVal.error != null) {
+                            { Text(titleVal.error, color = colors.terracotta, fontSize = 11.sp) }
+                        } else null,
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = draftProgression,
+                        onValueChange = { draftProgression = it.replace("|||", "") },
+                        label = { Text("Chords (e.g. G - D - Em - C)") },
+                        isError = draftProgression.isNotEmpty() && !progVal.valid,
+                        supportingText = if (draftProgression.isNotEmpty() && progVal.error != null) {
+                            { Text(progVal.error, color = colors.terracotta, fontSize = 11.sp) }
+                        } else null,
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = draftBpm,
+                        onValueChange = { draftBpm = InputValidator.sanitizeDigitsOnly(it).take(3) },
+                        label = { Text("Tempo BPM (40–240)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        isError = !bpmVal.valid,
+                        supportingText = if (bpmVal.error != null) {
+                            { Text(bpmVal.error, color = colors.terracotta, fontSize = 11.sp) }
+                        } else null,
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box {
+                            LiquidGlassPill(onClick = { keyMenuOpen = true }) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = draftKeySignature,
+                                        fontFamily = PlusJakartaFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        color = colors.textPrimary
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Default.KeyboardArrowDown,
+                                        contentDescription = "Select Key Signature",
+                                        tint = colors.textMuted,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
+                            DropdownMenu(
+                                expanded = keyMenuOpen,
+                                onDismissRequest = { keyMenuOpen = false }
+                            ) {
+                                InputValidator.VALID_KEY_SIGNATURES.forEach { keyOpt ->
+                                    DropdownMenuItem(
+                                        text = { Text(keyOpt, fontSize = 13.sp) },
+                                        onClick = {
+                                            draftKeySignature = keyOpt
+                                            keyMenuOpen = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        LiquidGlassPill(
+                            selected = true,
+                            activeColor = colors.amberSoft,
+                            onClick = {
+                                draftKeySignature = InputValidator.autoDetectKeyFromProgression(draftProgression)
+                            }
+                        ) {
+                            Text(
+                                text = "Auto-Detect Key",
+                                fontFamily = PlusJakartaFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                color = colors.amber,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                            )
                         }
                     }
+                    OutlinedTextField(
+                        value = draftNotes,
+                        onValueChange = { draftNotes = it.replace("|||", "") },
+                        label = { Text("Notes") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = canSave,
+                    onClick = {
+                        if (!canSave) return@Button
+                        isSaving = true
+                        val today = SimpleDateFormat("MMM d, yyyy", Locale.US).format(Date())
+                        val item = RiffIdea(
+                            title = titleVal.cleaned,
+                            tuning = tuningPresets[0],
+                            progression = progVal.cleaned,
+                            tempoBpm = bpmVal.numericValue ?: 96,
+                            keySignature = keyVal.cleaned,
+                            notes = draftNotes.trim(),
+                            dateCreated = today
+                        )
+                        scope.launch {
+                            val saved = VaultRepository.insertRiff(item, ownerEmail)
+                            if (saved != null) riffs.add(0, saved)
+                            isSaving = false
+                            createOpen = false
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.amber,
+                        contentColor = Color(0xFF09090B)
+                    )
+                ) {
+                    Text(if (isSaving) "Saving..." else "Save", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { createOpen = false }) {
+                    Text("Cancel", color = colors.textSecondary)
                 }
             }
         )
     }
-}
 
-@Composable
-fun RiffIdeaCard(
-    riff: RiffIdea,
-    isDarkTheme: Boolean = true,
-    onCopyProgression: () -> Unit,
-    onDelete: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    var expanded by remember { mutableStateOf(false) }
-
-    val elevatedSurface = if (isDarkTheme) StudioPalette.DarkSurfaceElevated else StudioPalette.LightSurfaceElevated
-    val primaryText = if (isDarkTheme) StudioPalette.DarkTextPrimary else StudioPalette.LightTextPrimary
-    val secondaryText = if (isDarkTheme) StudioPalette.DarkTextSecondary else StudioPalette.LightTextSecondary
-    val mutedText = if (isDarkTheme) StudioPalette.DarkTextMuted else Color(0xFF71717A)
-    val accentAmber = if (isDarkTheme) StudioPalette.AccentAmber else Color(0xFFD97706)
-    val accentLive = if (isDarkTheme) StudioPalette.AccentLiveGreen else Color(0xFF16A34A)
-    val accentError = if (isDarkTheme) StudioPalette.AccentError else Color(0xFFDC2626)
-    val rimColor = if (isDarkTheme) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)
-
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .studioCardSurface(isDark = isDarkTheme, cornerRadius = 20.dp)
-            .studioBouncyClick(pressedScale = 0.98f) { expanded = !expanded }
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+    if (deleteTarget != null) {
+        val target = deleteTarget!!
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            containerColor = if (colors.isDark) Color(0xFF18181C) else Color.White,
+            title = {
                 Text(
-                    text = riff.title,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = primaryText,
-                    modifier = Modifier.weight(1f)
-                )
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Surface(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .studioBouncyClick(pressedScale = 0.86f) { onCopyProgression() },
-                        shape = CircleShape,
-                        color = elevatedSurface
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Default.ContentCopy,
-                                contentDescription = "Copy Progression",
-                                tint = primaryText,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-
-                    Surface(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .studioBouncyClick(pressedScale = 0.86f, isHeavyHaptic = true) { onDelete() },
-                        shape = CircleShape,
-                        color = accentError.copy(alpha = 0.12f)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Default.DeleteOutline,
-                                contentDescription = "Delete Riff",
-                                tint = accentError,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(elevatedSurface)
-                    .border(1.dp, rimColor, RoundedCornerShape(12.dp))
-                    .padding(horizontal = 12.dp, vertical = 9.dp)
-            ) {
-                Text(
-                    text = riff.progression,
-                    fontFamily = FontFamily.Monospace,
+                    text = "Delete Riff?",
+                    fontFamily = PlusJakartaFontFamily,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 14.5.sp,
-                    color = accentAmber
+                    color = colors.textPrimary
                 )
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Default.Tune,
-                        contentDescription = null,
-                        modifier = Modifier.size(14.dp),
-                        tint = secondaryText
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = riff.tuning.take(12),
-                        fontSize = 12.sp,
-                        color = secondaryText
-                    )
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Default.Speed,
-                        contentDescription = null,
-                        modifier = Modifier.size(14.dp),
-                        tint = accentAmber
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = "${riff.tempoBpm} BPM",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = primaryText
-                    )
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Default.Bookmark,
-                        contentDescription = null,
-                        modifier = Modifier.size(14.dp),
-                        tint = accentLive
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = riff.keySignature,
-                        fontSize = 12.sp,
-                        color = secondaryText
-                    )
-                }
-            }
-
-            AnimatedVisibility(
-                visible = expanded,
-                enter = expandVertically(
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                        stiffness = Spring.StiffnessMediumLow
-                    )
-                ) + fadeIn(),
-                exit = shrinkVertically(animationSpec = spring(stiffness = Spring.StiffnessMedium)) + fadeOut()
-            ) {
-                Column(modifier = Modifier.padding(top = 12.dp)) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(1.dp)
-                            .background(rimColor)
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text(
-                        text = "Musician Notes",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = accentAmber
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = riff.notes,
-                        fontSize = 13.5.sp,
-                        lineHeight = 19.sp,
-                        color = primaryText
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "Logged: ${riff.dateCreated}",
-                        fontSize = 11.5.sp,
-                        color = mutedText
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun NewRiffDialog(
-    isDarkTheme: Boolean = true,
-    onDismiss: () -> Unit,
-    onSave: (RiffIdea) -> Unit
-) {
-    var title by remember { mutableStateOf("") }
-    var selectedTuning by remember { mutableStateOf(tuningPresets[0]) }
-    var progression by remember { mutableStateOf("") }
-    var keySignature by remember { mutableStateOf("E Minor") }
-    var tempoBpm by remember { mutableStateOf("100") }
-    var notes by remember { mutableStateOf("") }
-    var errorText by remember { mutableStateOf<String?>(null) }
-
-    val cardSurface = if (isDarkTheme) StudioPalette.DarkSurface else StudioPalette.LightSurface
-    val primaryText = if (isDarkTheme) StudioPalette.DarkTextPrimary else StudioPalette.LightTextPrimary
-    val secondaryText = if (isDarkTheme) StudioPalette.DarkTextSecondary else StudioPalette.LightTextSecondary
-    val mutedText = if (isDarkTheme) StudioPalette.DarkTextMuted else Color(0xFF71717A)
-    val ctaBg = if (isDarkTheme) StudioPalette.DarkCtaBg else StudioPalette.LightCtaBg
-    val ctaText = if (isDarkTheme) StudioPalette.DarkCtaText else StudioPalette.LightCtaText
-    val accentAmber = if (isDarkTheme) StudioPalette.AccentAmber else Color(0xFFD97706)
-    val accentError = if (isDarkTheme) StudioPalette.AccentError else Color(0xFFDC2626)
-    val rimColor = if (isDarkTheme) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.12f)
-
-    val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = accentAmber,
-        unfocusedBorderColor = rimColor,
-        focusedTextColor = primaryText,
-        unfocusedTextColor = primaryText,
-        cursorColor = accentAmber,
-        focusedLabelColor = accentAmber,
-        unfocusedLabelColor = secondaryText
-    )
-
-    val scrollState = rememberScrollState()
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = cardSurface,
-        shape = RoundedCornerShape(24.dp),
-        title = {
-            Text(
-                text = "New Riff Idea",
-                fontSize = 19.sp,
-                fontWeight = FontWeight.Bold,
-                color = primaryText
-            )
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(scrollState),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = {
-                        title = it
-                        errorText = null
-                    },
-                    label = { Text("Riff Title *") },
-                    placeholder = { Text("e.g. Midnight Solitude", color = mutedText) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = fieldColors,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                OutlinedTextField(
-                    value = progression,
-                    onValueChange = {
-                        progression = it
-                        errorText = null
-                    },
-                    label = { Text("Chord Progression *") },
-                    placeholder = { Text("e.g. Am7 - D9 - Gmaj7 - C", color = mutedText) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = fieldColors,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = keySignature,
-                        onValueChange = { keySignature = it },
-                        label = { Text("Key") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = fieldColors,
-                        modifier = Modifier.weight(1f)
-                    )
-
-                    OutlinedTextField(
-                        value = tempoBpm,
-                        onValueChange = { tempoBpm = it },
-                        label = { Text("BPM") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = fieldColors,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
+            },
+            text = {
                 Text(
-                    text = "Tuning Preset:",
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = secondaryText
+                    text = "Remove \"${target.title}\" from your synced Riff Vault? This action cannot be undone.",
+                    fontFamily = PlusJakartaFontFamily,
+                    fontSize = 13.sp,
+                    color = colors.textSecondary
                 )
-
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    tuningPresets.take(3).forEach { tuning ->
-                        val isSelected = selectedTuning == tuning
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .studioBouncyClick(pressedScale = 0.97f) { selectedTuning = tuning }
-                                .padding(vertical = 5.dp, horizontal = 6.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(12.dp)
-                                    .clip(CircleShape)
-                                    .background(if (isSelected) accentAmber else mutedText.copy(alpha = 0.4f))
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = tuning,
-                                fontSize = 12.5.sp,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (isSelected) primaryText else secondaryText
-                            )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        deleteTarget = null
+                        scope.launch {
+                            val ok = VaultRepository.deleteRiff(target.id, ownerEmail)
+                            if (ok) riffs.removeAll { it.id == target.id }
                         }
-                    }
-                }
-
-                OutlinedTextField(
-                    value = notes,
-                    onValueChange = { notes = it },
-                    label = { Text("Performance Notes / Strumming") },
-                    placeholder = { Text("Capo 2nd fret, fingerpick with delay...", color = mutedText) },
-                    shape = RoundedCornerShape(12.dp),
-                    colors = fieldColors,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(100.dp)
-                )
-
-                if (errorText != null) {
-                    Text(
-                        text = errorText ?: "",
-                        color = accentError,
-                        fontSize = 12.sp
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.terracotta,
+                        contentColor = Color.White
                     )
+                ) {
+                    Text("Delete", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTarget = null }) {
+                    Text("Keep Riff", color = colors.textSecondary)
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    if (title.isBlank()) {
-                        errorText = "Title cannot be empty."
-                        return@Button
-                    }
-                    if (progression.isBlank()) {
-                        errorText = "Progression cannot be empty."
-                        return@Button
-                    }
-                    val bpmVal = tempoBpm.toIntOrNull() ?: 100
-                    onSave(
-                        RiffIdea(
-                            title = title.trim(),
-                            tuning = selectedTuning,
-                            progression = progression.trim(),
-                            tempoBpm = bpmVal,
-                            keySignature = keySignature.trim().ifEmpty { "Standard" },
-                            notes = notes.trim().ifEmpty { "No extra notes logged." },
-                            dateCreated = "Just now"
-                        )
-                    )
-                },
-                shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = ctaBg,
-                    contentColor = ctaText
-                )
-            ) {
-                Text("Save to Vault", fontWeight = FontWeight.SemiBold)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = secondaryText)
-            }
-        }
-    )
+        )
+    }
 }

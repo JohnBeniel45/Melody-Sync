@@ -9,3 +9,13 @@
 *.apk
 /build/
 /app/build/
+
+local.properties
+app/google-services.json
+google-services.json
+.gradle/
+build/
+app/build/
+.cxx/
+*.jks
+*.keystore
